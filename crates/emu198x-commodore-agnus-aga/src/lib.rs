@@ -29,7 +29,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-pub use commodore_agnus_ecs::{
+pub use emu198x_commodore_agnus_ecs::{
     AgnusEcs as InnerAgnusEcs, BEAMCON0_BLANKEN, BEAMCON0_CSCBEN, BEAMCON0_CSYTRUE, BEAMCON0_DUAL,
     BEAMCON0_HARDDIS, BEAMCON0_HSYTRUE, BEAMCON0_LOLDIS, BEAMCON0_LPENDIS, BEAMCON0_PAL,
     BEAMCON0_VARBEAMEN, BEAMCON0_VARCSYEN, BEAMCON0_VARHSYEN, BEAMCON0_VARVBEN, BEAMCON0_VARVSYEN,
@@ -67,8 +67,8 @@ impl AgnusAga {
     pub fn from_ecs(mut inner: InnerAgnusEcs) -> Self {
         inner.max_bitplanes = 8;
         inner.agnus_id = match inner.region {
-            commodore_agnus_ocs::AgnusRegion::Pal => 0x2300,
-            commodore_agnus_ocs::AgnusRegion::Ntsc => 0x3300,
+            emu198x_commodore_agnus_ocs::AgnusRegion::Pal => 0x2300,
+            emu198x_commodore_agnus_ocs::AgnusRegion::Ntsc => 0x3300,
         };
         Self { inner, fmode: 0 }
     }
@@ -145,7 +145,7 @@ mod tests {
         AgnusAga, BEAMCON0_PAL, BEAMCON0_VARVBEN, InnerAgnusEcs, PAL_CCKS_PER_LINE,
         PAL_LINES_PER_FRAME, SlotOwner,
     };
-    use commodore_agnus_ocs::{BlitterBus, BlitterCckOutcome};
+    use emu198x_commodore_agnus_ocs::{BlitterBus, BlitterCckOutcome};
 
     #[derive(Default)]
     struct NullBus {
@@ -224,8 +224,9 @@ mod tests {
 
     #[test]
     fn from_ntsc_ecs_reports_ntsc_alice_identity() {
-        let ocs =
-            commodore_agnus_ocs::Agnus::new_with_region(commodore_agnus_ocs::AgnusRegion::Ntsc);
+        let ocs = emu198x_commodore_agnus_ocs::Agnus::new_with_region(
+            emu198x_commodore_agnus_ocs::AgnusRegion::Ntsc,
+        );
         let agnus = AgnusAga::from_ecs(InnerAgnusEcs::from_ocs(ocs));
 
         assert_eq!(agnus.agnus_id, 0x3300);

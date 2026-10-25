@@ -1,5 +1,5 @@
 //! Alice's BPLCON0 DMA copy retains the two-CCK register and two-CCK arbitration stages.
-use commodore_agnus_ocs::Agnus;
+use emu198x_commodore_agnus_ocs::Agnus;
 
 #[test]
 fn alice_dma_uses_the_previous_plane_count_through_the_pending_arbitration_slots() {

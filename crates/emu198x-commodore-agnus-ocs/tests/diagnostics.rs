@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use commodore_agnus_ocs::{
+use emu198x_commodore_agnus_ocs::{
     Agnus, AgnusBeamDiagnosticSnapshot, AgnusBlitterCompletionDiagnosticPhase,
     AgnusDiagnosticSnapshot, AgnusEventDiagnosticSnapshot, AgnusIdentityDiagnosticSnapshot,
     AgnusOcsLatchDiagnosticSnapshot, AgnusRegion, AgnusSpriteDmaDiagnosticSnapshot, BlitterBus,

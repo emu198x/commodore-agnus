@@ -1,5 +1,5 @@
 //! Line-stage bus observations bounded by the standard width-two setup.
-use commodore_agnus_ocs::{Agnus, BlitterBus, bits};
+use emu198x_commodore_agnus_ocs::{Agnus, BlitterBus, bits};
 
 #[derive(Default)]
 struct Bus {

@@ -20,7 +20,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use commodore_agnus_ocs::{Agnus, BlitterProgress};
+use emu198x_commodore_agnus_ocs::{Agnus, BlitterProgress};
 
 struct TestRam {
     cells: RefCell<HashMap<u32, u16>>,

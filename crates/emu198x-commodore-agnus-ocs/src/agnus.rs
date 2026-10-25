@@ -479,7 +479,7 @@ pub const LOWRES_DDF_TO_PLANE: [Option<u8>; 8] = [
 /// fetch loop filters slots to `p < num_bitplanes`, selecting this table
 /// for any AGA screen is byte-identical to the OCS table at ≤6 planes and
 /// only adds BPL7/BPL8 when they are actually enabled. Lives here (not in
-/// `commodore-agnus-aga`) so the shared fetch loop can reach it; the AGA
+/// `emu198x-commodore-agnus-aga`) so the shared fetch loop can reach it; the AGA
 /// crate re-exports it.
 pub const LOWRES_DDF_TO_PLANE_AGA: [Option<u8>; 8] = [
     Some(6), // 0: BPL7 (idle in OCS/ECS)

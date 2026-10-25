@@ -1,5 +1,5 @@
 //! Actual area DMA streams versus the compiled registered reference table.
-use commodore_agnus_ocs::{Agnus, BlitterBus, BlitterDmaOp, bits};
+use emu198x_commodore_agnus_ocs::{Agnus, BlitterBus, BlitterDmaOp, bits};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]

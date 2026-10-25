@@ -5,7 +5,7 @@
 //! expose BBUSY immediately. The 8361/8367 installed in the A1000 keeps BBUSY
 //! clear until the first accepted startup CCK.
 
-use commodore_agnus_ocs::{
+use emu198x_commodore_agnus_ocs::{
     Agnus, AgnusRegion, BlitterBus, BlitterDmaOp, BlitterProgress, SlotOwner, bits,
 };
 

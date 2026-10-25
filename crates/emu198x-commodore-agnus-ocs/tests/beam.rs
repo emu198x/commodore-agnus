@@ -10,7 +10,7 @@
 //! frames — LOF bit in VPOSR tracks which. Non-interlace frames are
 //! always 312 lines.
 
-use commodore_agnus_ocs::{Agnus, PAL_CCKS_PER_LINE, PAL_LINES_PER_FRAME};
+use emu198x_commodore_agnus_ocs::{Agnus, PAL_CCKS_PER_LINE, PAL_LINES_PER_FRAME};
 
 const PAL_CCKS_PER_FRAME: u64 = PAL_CCKS_PER_LINE as u64 * PAL_LINES_PER_FRAME as u64;
 

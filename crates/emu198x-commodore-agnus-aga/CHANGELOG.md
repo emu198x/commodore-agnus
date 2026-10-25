@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## 0.1.0
+
+### Added
+
+- First release under the `emu198x-commodore-agnus-aga` name. Until now the crate was
+  `commodore-agnus-aga`, versioned with the Emu198x suite and unpublished; the entries below are from that name.
+
 ### Added
 
 - Add regression coverage showing that Alice inherits the clean-idle

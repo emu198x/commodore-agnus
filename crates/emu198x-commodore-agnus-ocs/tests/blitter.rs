@@ -26,7 +26,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use commodore_agnus_ocs::{Agnus, BlitterCckOutcome, BlitterDmaOp, BlitterProgress};
+use emu198x_commodore_agnus_ocs::{Agnus, BlitterCckOutcome, BlitterDmaOp, BlitterProgress};
 
 // ────────────────────────────────────────────────────────────────
 // Test scaffolding
@@ -451,8 +451,8 @@ fn line_mode_onedot_rearms_after_each_vertical_step() {
 
 #[test]
 fn suppressed_onedot_d_updates_bzero_finishes_and_leaves_the_bus_free() {
-    use commodore_agnus_ocs::SlotOwner;
-    use commodore_agnus_ocs::bits::{DMACON_BLTEN, DMACON_BLTPRI, DMACON_DMAEN};
+    use emu198x_commodore_agnus_ocs::SlotOwner;
+    use emu198x_commodore_agnus_ocs::bits::{DMACON_BLTEN, DMACON_BLTPRI, DMACON_DMAEN};
 
     for agnus_id in [0x0000, 0x2300] {
         let mut agnus = Agnus::new();
@@ -582,7 +582,7 @@ fn scheduler_halts_when_bus_grant_is_withheld() {
 
 #[test]
 fn blitter_nasty_mode_requires_busy_blten_bltpri_all_set() {
-    use commodore_agnus_ocs::bits::{DMACON_BLTEN, DMACON_BLTPRI, DMACON_DMAEN};
+    use emu198x_commodore_agnus_ocs::bits::{DMACON_BLTEN, DMACON_BLTPRI, DMACON_DMAEN};
     let mut agnus = Agnus::new();
     agnus.blitter_busy = true;
     agnus.dmacon = DMACON_DMAEN | DMACON_BLTEN | DMACON_BLTPRI;
@@ -606,7 +606,7 @@ fn blitter_nasty_mode_requires_busy_blten_bltpri_all_set() {
 /// is enough). Lets us drive the public `tick_blitter_cck` exactly as
 /// the machine tick loop does.
 struct RamBus<'a>(&'a TestRam);
-impl commodore_agnus_ocs::BlitterBus for RamBus<'_> {
+impl emu198x_commodore_agnus_ocs::BlitterBus for RamBus<'_> {
     fn read_word(&mut self, addr: u32) -> u16 {
         self.0.peek(addr)
     }
@@ -767,7 +767,7 @@ fn bzero_tracks_whether_all_d_words_were_zero() {
 
 #[test]
 fn pre_aga_area_final_d_orders_finish_result_and_write() {
-    use commodore_agnus_ocs::bits::{DMACON_BLTEN, DMACON_BLTPRI, DMACON_DMAEN};
+    use emu198x_commodore_agnus_ocs::bits::{DMACON_BLTEN, DMACON_BLTPRI, DMACON_DMAEN};
 
     let mut agnus = Agnus::new();
     let ram = TestRam::new();
@@ -867,7 +867,7 @@ fn pre_aga_area_final_d_orders_finish_result_and_write() {
 
 #[test]
 fn alice_area_completion_waits_for_final_d() {
-    use commodore_agnus_ocs::bits::{DMACON_BLTEN, DMACON_BLTPRI, DMACON_DMAEN};
+    use emu198x_commodore_agnus_ocs::bits::{DMACON_BLTEN, DMACON_BLTPRI, DMACON_DMAEN};
 
     let mut agnus = Agnus::new();
     agnus.agnus_id = 0x2300; // PAL Alice identity
@@ -945,7 +945,7 @@ fn alice_area_completion_waits_for_final_d() {
 
 #[test]
 fn alice_source_finish_does_not_wait_for_final_d_bus_admission() {
-    use commodore_agnus_ocs::bits::{DMACON_BLTEN, DMACON_DMAEN};
+    use emu198x_commodore_agnus_ocs::bits::{DMACON_BLTEN, DMACON_DMAEN};
 
     for denied_cells in [1, 2, 7] {
         let mut agnus = Agnus::new();

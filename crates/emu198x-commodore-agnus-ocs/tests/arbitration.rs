@@ -26,7 +26,7 @@
 //!   - Bitplane DMA also needs BPLCON0.BPU > 0 and hpos within the
 //!     DDF fetch window.
 
-use commodore_agnus_ocs::{Agnus, PaulaReturnProgressPolicy, SlotOwner};
+use emu198x_commodore_agnus_ocs::{Agnus, PaulaReturnProgressPolicy, SlotOwner};
 
 /// DMACON bits used by this test file.
 const DMAEN: u16 = 0x0200;

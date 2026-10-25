@@ -6,13 +6,13 @@
 
 use std::ops::{Deref, DerefMut};
 
-use commodore_agnus_ocs::{
+use emu198x_commodore_agnus_ocs::{
     NTSC_VBL_END_LINE, PAL_VBL_END_LINE, SpriteDmaVerticalTiming,
     bits::{BPLCON0_LACE, BPLCON0_SHRES, BPLCON0_UHRES},
 };
 
-pub use commodore_agnus_ocs::Agnus as InnerAgnusOcs;
-pub use commodore_agnus_ocs::{
+pub use emu198x_commodore_agnus_ocs::Agnus as InnerAgnusOcs;
+pub use emu198x_commodore_agnus_ocs::{
     BlitterCckOutcome, BlitterDmaOp, CckBusPlan, Copper, CopperState, HIRES_DDF_TO_PLANE,
     LOWRES_DDF_TO_PLANE, LOWRES_DDF_TO_PLANE_AGA, PAL_CCKS_PER_LINE, PAL_LINES_PER_FRAME,
     PaulaReturnProgressPolicy, SlotOwner,
@@ -180,16 +180,16 @@ impl AgnusEcs {
     #[must_use]
     pub fn from_ocs(mut inner: InnerAgnusOcs) -> Self {
         inner.agnus_id = match inner.region {
-            commodore_agnus_ocs::AgnusRegion::Pal => 0x2000,
-            commodore_agnus_ocs::AgnusRegion::Ntsc => 0x3000,
+            emu198x_commodore_agnus_ocs::AgnusRegion::Pal => 0x2000,
+            emu198x_commodore_agnus_ocs::AgnusRegion::Ntsc => 0x3000,
         };
         // See `new`: these are effective emulator defaults rather than
         // claimed physical reset values for the write-only latches.
         let default_htotal = inner.current_line_ccks() - 1;
         let default_vtotal = inner.lines_per_frame - 1;
         let beamcon0 = match inner.region {
-            commodore_agnus_ocs::AgnusRegion::Pal => BEAMCON0_PAL,
-            commodore_agnus_ocs::AgnusRegion::Ntsc => 0,
+            emu198x_commodore_agnus_ocs::AgnusRegion::Pal => BEAMCON0_PAL,
+            emu198x_commodore_agnus_ocs::AgnusRegion::Ntsc => 0,
         };
         Self {
             inner,
@@ -550,7 +550,7 @@ impl AgnusEcs {
         let timing = self.sprite_dma_vertical_timing();
         self.inner
             .service_addressed_sprite_dma_with_vertical_timing(
-                commodore_agnus_ocs::DisplayDmaChannel::Sprite {
+                emu198x_commodore_agnus_ocs::DisplayDmaChannel::Sprite {
                     channel: channel as u8,
                     second_word,
                     control,
@@ -564,7 +564,7 @@ impl AgnusEcs {
 
     pub fn service_retained_sprite_dma(
         &mut self,
-        transfer: commodore_agnus_ocs::DmaTransfer,
+        transfer: emu198x_commodore_agnus_ocs::DmaTransfer,
         width: u8,
         read: impl FnMut(u32) -> u16,
     ) -> (bool, u64) {
@@ -1130,7 +1130,7 @@ mod tests {
 
     #[test]
     fn vertical_close_preserves_the_last_cross_wrap_bitplane_services() {
-        use commodore_agnus_ocs::{DisplayDmaChannel, DmaTransferTarget};
+        use emu198x_commodore_agnus_ocs::{DisplayDmaChannel, DmaTransferTarget};
         for chip_id in [0x2000, 0x2300] {
             let mut agnus = AgnusEcs::new();
             agnus.agnus_id = chip_id;
@@ -1359,8 +1359,8 @@ mod tests {
         assert_eq!(pal.beamcon0() & BEAMCON0_PAL, BEAMCON0_PAL);
         assert!(!pal.lol_toggle);
 
-        let ntsc = AgnusEcs::from_ocs(commodore_agnus_ocs::Agnus::new_with_region(
-            commodore_agnus_ocs::AgnusRegion::Ntsc,
+        let ntsc = AgnusEcs::from_ocs(emu198x_commodore_agnus_ocs::Agnus::new_with_region(
+            emu198x_commodore_agnus_ocs::AgnusRegion::Ntsc,
         ));
         assert_eq!(ntsc.beamcon0() & BEAMCON0_PAL, 0);
         assert!(ntsc.lol_toggle);
@@ -1687,8 +1687,8 @@ mod tests {
 
     #[test]
     fn varbeamen_preserves_ntsc_long_line_state_transition() {
-        let mut agnus = AgnusEcs::from_ocs(commodore_agnus_ocs::Agnus::new_with_region(
-            commodore_agnus_ocs::AgnusRegion::Ntsc,
+        let mut agnus = AgnusEcs::from_ocs(emu198x_commodore_agnus_ocs::Agnus::new_with_region(
+            emu198x_commodore_agnus_ocs::AgnusRegion::Ntsc,
         ));
         agnus.write_htotal(1);
         agnus.write_vtotal(3);
@@ -1706,8 +1706,8 @@ mod tests {
 
     #[test]
     fn varbeamen_ntsc_alternates_short_and_long_programmed_lines() {
-        let mut agnus = AgnusEcs::from_ocs(commodore_agnus_ocs::Agnus::new_with_region(
-            commodore_agnus_ocs::AgnusRegion::Ntsc,
+        let mut agnus = AgnusEcs::from_ocs(emu198x_commodore_agnus_ocs::Agnus::new_with_region(
+            emu198x_commodore_agnus_ocs::AgnusRegion::Ntsc,
         ));
         agnus.write_htotal(1); // Two CCK short line, three CCK long line.
         agnus.write_vtotal(7);
@@ -1735,9 +1735,10 @@ mod tests {
     #[test]
     fn pal_and_loldis_each_disable_long_line_toggle() {
         for disable_bit in [BEAMCON0_PAL, BEAMCON0_LOLDIS] {
-            let mut agnus = AgnusEcs::from_ocs(commodore_agnus_ocs::Agnus::new_with_region(
-                commodore_agnus_ocs::AgnusRegion::Ntsc,
-            ));
+            let mut agnus =
+                AgnusEcs::from_ocs(emu198x_commodore_agnus_ocs::Agnus::new_with_region(
+                    emu198x_commodore_agnus_ocs::AgnusRegion::Ntsc,
+                ));
             agnus.write_beamcon0(disable_bit);
 
             for _ in 0..PAL_CCKS_PER_LINE {
@@ -1753,8 +1754,8 @@ mod tests {
 
     #[test]
     fn loldis_finishes_current_long_line_then_forces_short_lines() {
-        let mut agnus = AgnusEcs::from_ocs(commodore_agnus_ocs::Agnus::new_with_region(
-            commodore_agnus_ocs::AgnusRegion::Ntsc,
+        let mut agnus = AgnusEcs::from_ocs(emu198x_commodore_agnus_ocs::Agnus::new_with_region(
+            emu198x_commodore_agnus_ocs::AgnusRegion::Ntsc,
         ));
         agnus.write_htotal(1);
         agnus.write_vtotal(7);
@@ -1999,8 +2000,8 @@ mod tests {
             "hard blank is a close event, not a level gate over early PAL lines",
         );
 
-        let mut ntsc = AgnusEcs::from_ocs(commodore_agnus_ocs::Agnus::new_with_region(
-            commodore_agnus_ocs::AgnusRegion::Ntsc,
+        let mut ntsc = AgnusEcs::from_ocs(emu198x_commodore_agnus_ocs::Agnus::new_with_region(
+            emu198x_commodore_agnus_ocs::AgnusRegion::Ntsc,
         ));
         ntsc.write_diwstrt(0x1481);
         ntsc.write_diwstop(0x64C1);
@@ -2264,10 +2265,14 @@ mod tests {
     #[test]
     fn programmed_sprite_boundary_is_region_independent_and_fixed_boundary_restores() {
         for (region, fixed_line, beamcon0) in [
-            (commodore_agnus_ocs::AgnusRegion::Pal, 25, BEAMCON0_PAL),
-            (commodore_agnus_ocs::AgnusRegion::Ntsc, 20, 0),
+            (
+                emu198x_commodore_agnus_ocs::AgnusRegion::Pal,
+                25,
+                BEAMCON0_PAL,
+            ),
+            (emu198x_commodore_agnus_ocs::AgnusRegion::Ntsc, 20, 0),
         ] {
-            let inner = commodore_agnus_ocs::Agnus::new_with_region(region);
+            let inner = emu198x_commodore_agnus_ocs::Agnus::new_with_region(region);
             let mut agnus = AgnusEcs::from_ocs(inner);
             agnus.dmacon = 0x0220; // DMAEN | SPREN
             agnus.hpos = 0x15;
