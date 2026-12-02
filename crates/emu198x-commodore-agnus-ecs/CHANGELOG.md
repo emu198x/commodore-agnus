@@ -11,7 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- keep non-interlaced fields long while LOF is set
+- Non-interlaced fields follow the held LOF bit, so they are long fields: 313 lines on PAL
+  (49.92 Hz) and 263 on NTSC (59.83 Hz), not 312 and 262. LACE only toggles LOF; with it
+  clear, LOF holds its reset value. See emu198x/emu198x#2440.
 
 ## [0.1.1] - 2026-12-01
 

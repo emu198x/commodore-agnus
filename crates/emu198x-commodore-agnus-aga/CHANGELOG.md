@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-aga-v0.1.1...emu198x-commodore-agnus-aga-v0.1.2) - 2026-12-02
+
+### Fixed
+
+- Takes `emu198x-commodore-agnus-ocs` 0.1.4, whose non-interlaced fields are long fields
+  (313 lines on PAL, 263 on NTSC) while LOF is set. See emu198x/emu198x#2440.
+
 ## [0.1.1] - 2026-12-01
 
 ### Changed
