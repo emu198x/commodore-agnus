@@ -42,6 +42,8 @@ pub mod bits {
 }
 
 pub const PAL_CCKS_PER_LINE: u16 = 227;
+/// PAL short-field length. A long field, selected by LOF, adds one line
+/// (313). See [`Agnus::lof`].
 pub const PAL_LINES_PER_FRAME: u16 = 312;
 
 const DISK_DMA_SLOT_REQUEST_ALL: u8 = 0b111;
@@ -55,15 +57,16 @@ const DISK_DMA_SLOT_REQUEST_ALL: u8 = 0b111;
 pub const NTSC_CCKS_PER_LINE_SHORT: u16 = 227;
 /// NTSC long-line length (228 CCKs). See `NTSC_CCKS_PER_LINE_SHORT`.
 pub const NTSC_CCKS_PER_LINE_LONG: u16 = 228;
-/// NTSC uses 262 lines per frame (vs PAL's 312).
+/// NTSC short-field length (vs PAL's 312). A long field, selected by
+/// LOF, adds one line (263). See [`Agnus::lof`].
 pub const NTSC_LINES_PER_FRAME: u16 = 262;
 
-/// Total CCKs per non-interlace NTSC frame: 131 short × 227 + 131
+/// Total CCKs per NTSC short field: 131 short × 227 + 131
 /// long × 228 = 59,605. Equivalent to 262 × 227.5.
 pub const NTSC_CCKS_PER_FRAME: u32 =
     131 * NTSC_CCKS_PER_LINE_SHORT as u32 + 131 * NTSC_CCKS_PER_LINE_LONG as u32;
 
-/// Total CCKs per non-interlace PAL frame: 312 × 227 = 70,824.
+/// Total CCKs per PAL short field: 312 × 227 = 70,824.
 pub const PAL_CCKS_PER_FRAME: u32 = PAL_LINES_PER_FRAME as u32 * PAL_CCKS_PER_LINE as u32;
 
 /// Selected video region. Drives the Agnus revision-ID byte, frame
@@ -72,10 +75,12 @@ pub const PAL_CCKS_PER_FRAME: u32 = PAL_LINES_PER_FRAME as u32 * PAL_CCKS_PER_LI
 /// agnus_id but reuse this enum for region selection.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AgnusRegion {
-    /// PAL: 50 Hz, 312 lines/frame, 227 CCKs every line.
+    /// PAL: 50 Hz, 312-line short and 313-line long fields, 227 CCKs
+    /// every line.
     #[default]
     Pal,
-    /// NTSC: 60 Hz, 262 lines/frame, line length alternates 227/228.
+    /// NTSC: 60 Hz, 262-line short and 263-line long fields, line length
+    /// alternates 227/228.
     Ntsc,
 }
 
@@ -343,7 +348,7 @@ pub struct AgnusBeamDiagnosticSnapshot {
     pub hpos: u16,
     /// Long-frame field flag.
     pub lof: bool,
-    /// Fixed-sync lines per non-interlaced frame.
+    /// Fixed-sync short-field line count. A long field adds one line.
     pub lines_per_frame: u16,
     /// Long-line flip-flop.
     pub lol: bool,
@@ -1364,10 +1369,20 @@ pub struct Agnus {
     /// LOF=true means long/odd frame (313 lines PAL, 263 NTSC).
     /// LOF=false means short/even frame (312 lines PAL, 262 NTSC).
     /// Starts true (first frame is long).
+    ///
+    /// LOF selects the field length whether or not LACE is set. The 1985
+    /// Hardware Reference Manual's VPOSR/VPOSW entry names LOF the "long
+    /// frame" bit with BPLCON0 LACE as its "auto toggle control bit", and
+    /// Table 7-5 says V8 lets "PAL line counts (313)" appear. See the
+    /// umbrella reference
+    /// by-system/commodore-amiga/1985-amiga-hardware-reference-manual.txt.
+    /// With LACE clear LOF holds, so a non-interlaced display runs
+    /// back-to-back long fields: 313 PAL or 263 NTSC lines.
     pub lof: bool,
 
-    /// Lines per frame for this region (312 PAL, 262 NTSC). Set at
-    /// construction time and used by `tick_cck()` for frame wrapping.
+    /// Short-field lines for this region (312 PAL, 262 NTSC). Set at
+    /// construction time. `tick_cck()` adds the long-field line while
+    /// [`Self::lof`] is set.
     pub lines_per_frame: u16,
 
     /// Agnus revision ID, stored *pre-shifted* into bits 14-8 of a
@@ -2650,14 +2665,33 @@ impl Agnus {
 
     /// Tick one CCK (8 crystal ticks).
     pub fn tick_cck(&mut self) {
-        self.tick_cck_with_timing(self.current_line_ccks(), self.lines_per_frame);
+        self.tick_cck_with_timing(
+            self.current_line_ccks(),
+            self.fixed_field_lines_before_lace(),
+        );
+    }
+
+    /// Field length the fixed PAL/NTSC counter passes to the tick seams.
+    ///
+    /// The fixed counter ends a short field after `lines_per_frame` lines
+    /// and a long field one line later, whether or not LACE is set: LACE
+    /// only toggles LOF at each field end. The seams already add the
+    /// long-field line while LACE is set, so this adds it only while LACE
+    /// is clear.
+    /// ECS/AGA wrappers use it for their fixed (non-`VARBEAMEN`) timing.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn fixed_field_lines_before_lace(&self) -> u16 {
+        let interlace = (self.bplcon0 & bits::BPLCON0_LACE) != 0;
+        self.lines_per_frame + u16::from(self.lof && !interlace)
     }
 
     /// Tick one CCK using the selected line and short-field totals.
     ///
     /// `line_ccks` is the number of horizontal counter positions in one
-    /// line. `short_field_lines` is the non-interlaced or interlaced
-    /// short-field length; a long interlaced field adds one line. Keeping
+    /// line. `short_field_lines` is the field length before the interlaced
+    /// long-field line: a long field adds one line while LACE is set. For
+    /// fixed timing pass [`Self::fixed_field_lines_before_lace`]. Keeping
     /// the boundary lifecycle here lets ECS/AGA programmable totals select
     /// different counter limits without bypassing LOF/LOL, VBL accounting,
     /// or per-line sprite DMA state.
@@ -5417,8 +5451,7 @@ mod tests {
     }
 
     fn enter_ocs_vertical_line(agnus: &mut Agnus, target: u16) {
-        let interlace = (agnus.bplcon0 & 0x0004) != 0;
-        let frame_lines = agnus.lines_per_frame + u16::from(interlace && agnus.lof);
+        let frame_lines = agnus.lines_per_frame + u16::from(agnus.lof);
         assert!(target < frame_lines);
         agnus.vpos = if target == 0 {
             frame_lines - 1
@@ -5503,7 +5536,7 @@ mod tests {
         enter_ocs_vertical_line(&mut agnus, 0x00F0);
         assert!(agnus.vertical_diw_active());
 
-        let final_line = agnus.lines_per_frame - 1;
+        let final_line = agnus.lines_per_frame + u16::from(agnus.lof) - 1;
         enter_ocs_vertical_line(&mut agnus, final_line);
         assert!(
             !agnus.vertical_diw_active(),
@@ -5519,14 +5552,14 @@ mod tests {
     #[test]
     fn original_agnus_hard_vertical_blank_uses_revision_specific_lines() {
         for region in [AgnusRegion::Pal, AgnusRegion::Ntsc] {
-            for (interlace, lof) in [(false, true), (true, false), (true, true)] {
+            for (interlace, lof) in [(false, false), (false, true), (true, false), (true, true)] {
                 let mut a1000 = Agnus::new_a1000_with_region(region);
                 a1000.bplcon0 = if interlace { bits::BPLCON0_LACE } else { 0 };
                 a1000.lof = lof;
                 a1000.diwstrt = 0x0081;
                 a1000.diwstop = 0xE0C1;
                 a1000.ocs_vertical_diw_active = true;
-                let final_line = a1000.lines_per_frame + u16::from(interlace && a1000.lof) - 1;
+                let final_line = a1000.lines_per_frame + u16::from(a1000.lof) - 1;
 
                 enter_ocs_vertical_line(&mut a1000, final_line);
                 assert!(
@@ -6828,35 +6861,47 @@ mod tests {
         assert_eq!(agnus.current_line_ccks(), NTSC_CCKS_PER_LINE_SHORT);
     }
 
-    #[test]
-    fn ntsc_full_frame_totals_match_canonical_count() {
-        // 262 lines, alternating short / long starting from short.
-        // Even line indices (0, 2, 4, …, 260) are short; odd indices
-        // are long. 131 of each → 131*227 + 131*228 = 59,605 CCK.
-        let mut agnus = Agnus::new_with_region(AgnusRegion::Ntsc);
+    fn ccks_in_next_field(agnus: &mut Agnus) -> u32 {
         let mut total_ccks: u32 = 0;
         let starting_vbl = agnus.vbl_count;
-        // Run until vpos wraps once (one full frame).
         while agnus.vbl_count == starting_vbl {
             agnus.tick_cck();
             total_ccks += 1;
         }
-        assert_eq!(total_ccks, NTSC_CCKS_PER_FRAME);
-        assert_eq!(total_ccks, 59_605);
+        total_ccks
+    }
+
+    #[test]
+    fn ntsc_full_frame_totals_match_canonical_count() {
+        // A short field is 262 lines, alternating short / long from
+        // short: 131 of each → 131*227 + 131*228 = 59,605 CCK.
+        let mut agnus = Agnus::new_with_region(AgnusRegion::Ntsc);
+        agnus.lof = false;
+        assert_eq!(ccks_in_next_field(&mut agnus), NTSC_CCKS_PER_FRAME);
+        assert_eq!(NTSC_CCKS_PER_FRAME, 59_605);
+
+        // The long field LOF holds without LACE is 263 lines. Its odd
+        // line count shifts the short/long phase each field, so a pair
+        // of fields averages 227.5 CCK a line: 2 × 263 × 227.5.
+        let mut agnus = Agnus::new_with_region(AgnusRegion::Ntsc);
+        let first = ccks_in_next_field(&mut agnus);
+        let second = ccks_in_next_field(&mut agnus);
+        assert_eq!((first, second), (59_832, 59_833));
+        assert_eq!(first + second, 119_665);
     }
 
     #[test]
     fn pal_full_frame_totals_match_canonical_count() {
-        // 312 lines × 227 = 70,824 CCK.
+        // Short field: 312 lines × 227 = 70,824 CCK.
         let mut agnus = Agnus::new_with_region(AgnusRegion::Pal);
-        let mut total_ccks: u32 = 0;
-        let starting_vbl = agnus.vbl_count;
-        while agnus.vbl_count == starting_vbl {
-            agnus.tick_cck();
-            total_ccks += 1;
-        }
-        assert_eq!(total_ccks, PAL_CCKS_PER_FRAME);
-        assert_eq!(total_ccks, 70_824);
+        agnus.lof = false;
+        assert_eq!(ccks_in_next_field(&mut agnus), PAL_CCKS_PER_FRAME);
+        assert_eq!(PAL_CCKS_PER_FRAME, 70_824);
+
+        // Long field, which LOF holds without LACE: 313 × 227 = 71,051.
+        let mut agnus = Agnus::new_with_region(AgnusRegion::Pal);
+        assert_eq!(ccks_in_next_field(&mut agnus), 71_051);
+        assert_eq!(ccks_in_next_field(&mut agnus), 71_051);
     }
 
     #[test]
@@ -7297,12 +7342,13 @@ mod tests {
             let mut agnus = Agnus::new_with_region(region);
             agnus.dmacon = DMACON_DMAEN;
             agnus.spr_dma_on[0] = true;
-            agnus.vpos = agnus.lines_per_frame - 2;
+            let final_line = agnus.lines_per_frame + u16::from(agnus.lof) - 1;
+            agnus.vpos = final_line - 1;
             agnus.hpos = agnus.current_line_ccks() - 1;
 
             agnus.tick_cck();
 
-            assert_eq!(agnus.vpos, agnus.lines_per_frame - 1);
+            assert_eq!(agnus.vpos, final_line);
             assert!(!agnus.sprite_dma_on(0));
         }
     }
