@@ -1,24 +1,44 @@
 //! Phase 1 characterization tests — Agnus beam counter + frame timing.
 //!
 //! Per HRM Chapter 6 (Display Hardware) and Appendix A (Beam Counter).
-//! PAL non-interlaced: every line is 227 CCKs, every frame is 312
-//! lines → 70,824 CCKs per frame at 3.546895 MHz = 50.0786 Hz fields.
-//! NTSC non-interlaced: 227 or 228 CCKs/line (long-line alternation
-//! not yet modelled), 262 lines per frame.
+//! PAL: every line is 227 CCKs. NTSC: lines alternate 227 and 228 CCKs.
 //!
-//! Interlace (BPLCON0.LACE) adds a 313th line to odd ("long") PAL
-//! frames — LOF bit in VPOSR tracks which. Non-interlace frames are
-//! always 312 lines.
+//! The 1985 HRM gives the fields as 312 and 313 lines for PAL, and 262
+//! and 263 for NTSC. VPOSR's LOF ("long frame") bit selects the long
+//! field, and BPLCON0 LACE is only its "auto toggle control bit". With
+//! LACE clear LOF holds, so a non-interlaced display repeats one field
+//! length: long (313 PAL, 263 NTSC, 49.92 Hz and 59.83 Hz) while LOF is
+//! set, as it is from reset. Interlace alternates long and short fields.
 
-use emu198x_commodore_agnus_ocs::{Agnus, PAL_CCKS_PER_LINE, PAL_LINES_PER_FRAME};
+use emu198x_commodore_agnus_ocs::{
+    Agnus, AgnusRegion, NTSC_LINES_PER_FRAME, PAL_CCKS_PER_LINE, PAL_LINES_PER_FRAME,
+};
 
 const PAL_CCKS_PER_FRAME: u64 = PAL_CCKS_PER_LINE as u64 * PAL_LINES_PER_FRAME as u64;
+const PAL_CCKS_PER_LONG_FRAME: u64 = PAL_CCKS_PER_FRAME + PAL_CCKS_PER_LINE as u64;
+
+/// Tick from the start of a field to the start of the next, counting the
+/// lines the beam enters on the way, as the CIA-B TOD counter counts
+/// horizontal syncs between two vertical-blank interrupts.
+fn lines_in_next_field(a: &mut Agnus) -> u32 {
+    assert_eq!((a.vpos, a.hpos), (0, 0), "start at the top of a field");
+    let starting_vbl = a.vbl_count;
+    let mut lines = 0;
+    while a.vbl_count == starting_vbl {
+        a.tick_cck();
+        if a.hpos == 0 {
+            lines += 1;
+        }
+    }
+    lines
+}
 
 #[test]
 fn pal_constants_match_hardware_reference() {
     assert_eq!(PAL_CCKS_PER_LINE, 227);
     assert_eq!(PAL_LINES_PER_FRAME, 312);
     assert_eq!(PAL_CCKS_PER_FRAME, 70_824);
+    assert_eq!(PAL_CCKS_PER_LONG_FRAME, 71_051);
 }
 
 #[test]
@@ -37,6 +57,10 @@ fn vpos_wraps_at_end_of_frame_non_interlace() {
     for _ in 0..PAL_CCKS_PER_FRAME {
         a.tick_cck();
     }
+    assert_eq!(a.vpos, PAL_LINES_PER_FRAME, "the long field has line 312");
+    for _ in 0..PAL_CCKS_PER_LINE {
+        a.tick_cck();
+    }
     assert_eq!(a.vpos, 0);
     assert_eq!(a.hpos, 0);
 }
@@ -44,11 +68,12 @@ fn vpos_wraps_at_end_of_frame_non_interlace() {
 #[test]
 fn ten_frames_traverses_exactly_ten_frame_periods() {
     let mut a = Agnus::new();
-    for _ in 0..(10 * PAL_CCKS_PER_FRAME) {
+    for _ in 0..(10 * PAL_CCKS_PER_LONG_FRAME) {
         a.tick_cck();
     }
     assert_eq!(a.vpos, 0);
     assert_eq!(a.hpos, 0);
+    assert_eq!(a.vbl_count, 10);
 }
 
 #[test]
@@ -88,13 +113,64 @@ fn interlace_toggles_lof_every_frame_and_long_frame_has_extra_line() {
 }
 
 #[test]
-fn interlace_disabled_never_produces_a_313_line_frame() {
-    let mut a = Agnus::new();
-    // BPLCON0 = 0 → LACE off.
-    for _ in 0..(u64::from(PAL_LINES_PER_FRAME) * u64::from(PAL_CCKS_PER_LINE)) {
-        a.tick_cck();
+fn non_interlaced_fields_follow_the_held_lof_bit() {
+    for (region, short_field) in [
+        (AgnusRegion::Pal, u32::from(PAL_LINES_PER_FRAME)),
+        (AgnusRegion::Ntsc, u32::from(NTSC_LINES_PER_FRAME)),
+    ] {
+        // From reset LOF is set, so every field is the long field.
+        let mut a = Agnus::new_with_region(region);
+        for field in 0..4 {
+            assert_eq!(
+                lines_in_next_field(&mut a),
+                short_field + 1,
+                "{region:?} non-interlaced field {field} with LOF set",
+            );
+            assert!(a.lof, "{region:?}: LOF must hold without LACE");
+        }
+
+        // With LOF clear, every field is the short field.
+        let mut a = Agnus::new_with_region(region);
+        a.lof = false;
+        for field in 0..4 {
+            assert_eq!(
+                lines_in_next_field(&mut a),
+                short_field,
+                "{region:?} non-interlaced field {field} with LOF clear",
+            );
+            assert!(!a.lof, "{region:?}: LOF must hold without LACE");
+        }
     }
-    assert_eq!(a.vpos, 0, "non-interlace: always 312 lines");
+}
+
+#[test]
+fn interlaced_fields_alternate_long_and_short() {
+    for (region, short_field) in [
+        (AgnusRegion::Pal, u32::from(PAL_LINES_PER_FRAME)),
+        (AgnusRegion::Ntsc, u32::from(NTSC_LINES_PER_FRAME)),
+    ] {
+        let mut a = Agnus::new_with_region(region);
+        a.bplcon0 = 0x0004; // LACE
+        let fields: Vec<u32> = (0..4).map(|_| lines_in_next_field(&mut a)).collect();
+        assert_eq!(
+            fields,
+            [short_field + 1, short_field, short_field + 1, short_field],
+            "{region:?} interlaced fields",
+        );
+    }
+}
+
+#[test]
+fn leaving_interlace_keeps_the_field_length_lof_last_selected() {
+    let mut a = Agnus::new();
+    a.bplcon0 = 0x0004; // LACE
+    assert_eq!(lines_in_next_field(&mut a), 313);
+    assert!(!a.lof, "the long field toggles LOF to the short field");
+
+    a.bplcon0 = 0;
+    for _ in 0..3 {
+        assert_eq!(lines_in_next_field(&mut a), 312);
+    }
 }
 
 // ─── NTSC region ───────────────────────────────────────────────────
@@ -102,7 +178,8 @@ fn interlace_disabled_never_produces_a_313_line_frame() {
 #[test]
 fn ntsc_region_uses_262_lines() {
     let mut a = Agnus::new_with_region_lines(262);
-    // 262 × 227 = 59,474 CCKs.
+    a.lof = false;
+    // Short field: 262 × 227 = 59,474 CCKs on this PAL-length line.
     for _ in 0..(262 * 227) {
         a.tick_cck();
     }

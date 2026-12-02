@@ -510,11 +510,17 @@ impl AgnusEcs {
         }
     }
 
+    /// Field length before the interlaced long-field line.
+    ///
+    /// Fixed timing follows the OCS counter, where LOF selects a long field
+    /// even with LACE clear. Programmed timing follows the HRM's `VTOTAL`
+    /// description: VTOTAL + 1 lines, and VTOTAL + 2 for the long field
+    /// only when LACE is set.
     fn short_field_lines(&self) -> u16 {
         if self.varbeamen_enabled() {
             self.vtotal_highest_line() + 1
         } else {
-            self.inner.lines_per_frame
+            self.inner.fixed_field_lines_before_lace()
         }
     }
 
@@ -1179,6 +1185,10 @@ mod tests {
         agnus.evaluate_vertical_diw_comparators(vpos);
     }
 
+    fn final_field_line(agnus: &AgnusEcs) -> u16 {
+        agnus.current_field_lines() - 1
+    }
+
     fn observe_ddf_start(agnus: &mut AgnusEcs) {
         let mask = if agnus.agnus_id >= 0x2000 {
             0x00FE
@@ -1482,6 +1492,42 @@ mod tests {
 
         assert!(agnus.varhsyen_enabled());
         assert!(agnus.varvsyen_enabled());
+    }
+
+    fn lines_in_next_field(agnus: &mut AgnusEcs) -> u16 {
+        assert_eq!((agnus.vpos, agnus.hpos), (0, 0), "start at a field top");
+        let starting_vbl = agnus.vbl_count;
+        let mut lines = 0;
+        while agnus.vbl_count == starting_vbl {
+            agnus.tick_cck();
+            if agnus.hpos == 0 {
+                lines += 1;
+            }
+        }
+        lines
+    }
+
+    #[test]
+    fn fixed_timing_non_interlaced_fields_follow_the_held_lof_bit() {
+        use emu198x_commodore_agnus_ocs::{Agnus, AgnusRegion};
+
+        for region in [AgnusRegion::Pal, AgnusRegion::Ntsc] {
+            let ocs = Agnus::new_with_region(region);
+            let short_field = ocs.lines_per_frame;
+
+            let mut agnus = AgnusEcs::from_ocs(ocs.clone());
+            for _ in 0..3 {
+                assert_eq!(lines_in_next_field(&mut agnus), short_field + 1);
+                assert!(agnus.lof, "{region:?}: LOF holds without LACE");
+            }
+
+            let mut agnus = AgnusEcs::from_ocs(ocs);
+            agnus.lof = false;
+            for _ in 0..3 {
+                assert_eq!(lines_in_next_field(&mut agnus), short_field);
+                assert!(!agnus.lof, "{region:?}: LOF holds without LACE");
+            }
+        }
     }
 
     #[test]
@@ -1836,7 +1882,14 @@ mod tests {
         enter_vertical_line(&mut agnus, 0x012C);
         assert!(agnus.bitplane_dma_vertical_active());
 
+        // LOF holds without LACE, so the field is long and its final line
+        // is the extra line 312.
         enter_vertical_line(&mut agnus, PAL_LINES_PER_FRAME - 1);
+        assert!(
+            agnus.bitplane_dma_vertical_active(),
+            "the penultimate line remains outside hard blank in a long field",
+        );
+        enter_vertical_line(&mut agnus, PAL_LINES_PER_FRAME);
         assert!(
             !agnus.bitplane_dma_vertical_active(),
             "hard vertical blank starts on the final fixed-timing line",
@@ -1955,7 +2008,8 @@ mod tests {
             "changing comparators must not reconstruct an open latch from position",
         );
 
-        enter_vertical_line(&mut agnus, PAL_LINES_PER_FRAME - 1);
+        let final_line = final_field_line(&agnus);
+        enter_vertical_line(&mut agnus, final_line);
         assert!(
             !agnus.vertical_diw_active(),
             "fixed vertical-blank start must still close the open latch",
@@ -2016,10 +2070,11 @@ mod tests {
     fn programmable_vertical_modes_disable_fixed_hard_blank() {
         for mode in [BEAMCON0_VARBEAMEN, BEAMCON0_VARVBEN, BEAMCON0_HARDDIS] {
             let mut agnus = AgnusEcs::new();
-            agnus.vpos = PAL_LINES_PER_FRAME - 1;
-            agnus.write_diwstrt(0x3710);
+            agnus.vpos = final_field_line(&agnus);
+            assert_eq!(agnus.vpos, 0x0138);
+            agnus.write_diwstrt(0x3810);
             agnus.write_diwstop(0x1020);
-            agnus.write_diwhigh(0x0001); // VSTART=$137, the PAL final line.
+            agnus.write_diwhigh(0x0001); // VSTART=$138, the PAL long field's final line.
             assert!(!agnus.vertical_diw_active());
 
             agnus.write_beamcon0(BEAMCON0_PAL | mode);
@@ -2053,7 +2108,8 @@ mod tests {
             PaulaReturnProgressPolicy::Stall
         );
 
-        enter_vertical_line(&mut agnus, PAL_LINES_PER_FRAME - 1);
+        let final_line = final_field_line(&agnus);
+        enter_vertical_line(&mut agnus, final_line);
         enter_vertical_line(&mut agnus, 0x0000);
         agnus.vpos = 0x0020;
         agnus.write_diwhigh(0x0101);
@@ -2324,7 +2380,7 @@ mod tests {
         agnus.spr_pt[0] = 0x1000;
         agnus.poke_sprite_pos(0, 50 << 8);
         agnus.poke_sprite_ctl(0, 100 << 8);
-        agnus.vpos = agnus.lines_per_frame - 1;
+        agnus.vpos = final_field_line(&agnus);
         agnus.hpos = agnus.current_line_ccks() - 1;
 
         agnus.tick_cck();
@@ -2556,7 +2612,7 @@ mod tests {
         agnus.write_vbstop(0);
         agnus.write_beamcon0(BEAMCON0_PAL | BEAMCON0_VARVBEN);
         agnus.poke_sprite_ctl(0, 99 << 8);
-        agnus.vpos = agnus.lines_per_frame - 1;
+        agnus.vpos = final_field_line(&agnus);
         agnus.hpos = agnus.current_line_ccks() - 1;
         agnus.tick_cck();
         assert_eq!(agnus.vpos, 0);
