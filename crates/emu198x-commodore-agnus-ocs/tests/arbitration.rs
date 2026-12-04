@@ -432,12 +432,19 @@ fn shres_fmode2_eight_planes_cover_bpl1_through_bpl8() {
 }
 
 #[test]
-fn num_bitplanes_clamps_to_six_for_ocs() {
+fn ocs_plane_count_follows_the_agnus_bitplane_request_decoder() {
+    // 1983 Agnus logic, sheet 8 (emu198x/emu198x#2496): lores requests
+    // planes 1-4 for BPU=7 and planes 5-6 only for BPU 5-6; hires requests
+    // nothing for BPU 5-7.
     let mut a = Agnus::new();
-    a.bplcon0 = 0x7000; // BPU = 7, invalid on OCS
-    assert_eq!(a.num_bitplanes(), 6);
-    a.bplcon0 = 0x3000;
-    assert_eq!(a.num_bitplanes(), 3);
+    for bpu in 0..8u16 {
+        a.bplcon0 = bpu << 12;
+        let lores = if bpu == 7 { 4 } else { bpu as u8 };
+        assert_eq!(a.num_bitplanes(), lores, "lores BPU={bpu}");
+        a.bplcon0 = 0x8000 | bpu << 12;
+        let hires = if bpu > 4 { 0 } else { bpu as u8 };
+        assert_eq!(a.num_bitplanes(), hires, "hires BPU={bpu}");
+    }
 }
 
 // ────────────────────────────────────────────────────────────────
