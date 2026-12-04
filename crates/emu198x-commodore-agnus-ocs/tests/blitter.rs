@@ -283,13 +283,11 @@ fn a_shift_rotates_source_right_across_word_boundaries() {
 }
 
 #[test]
-fn inclusive_fill_fills_from_first_one_through_just_before_next_one() {
-    // IFE scans bit 0 upward, toggling a running carry on each 1-bit
-    // then sampling AFTER the toggle. For input $8001 (bits 0 + 15):
-    //   bit 0  : d=1, carry 0→1, out = 1
-    //   bit 1..14: d=0, carry = 1, out = 1
-    //   bit 15 : d=1, carry 1→0, out = 0
-    // Output = $7FFF — the closing 1 is "consumed" by the toggle.
+fn inclusive_fill_keeps_both_outline_bits() {
+    // "The inclusive fill mode fills between lines, leaving the lines
+    // intact" (Amiga Hardware Reference Manual, 1985, chapter 6). From bit 0
+    // upward each 1 flips the fill state after its own output, and the output
+    // is state OR input, so $8001 fills to $FFFF.
     let mut agnus = Agnus::new();
     let ram = TestRam::new();
     ram.poke(0x3000, 0x8001);
@@ -302,16 +300,15 @@ fn inclusive_fill_fills_from_first_one_through_just_before_next_one() {
     agnus.bltsize = (1 << 6) | 1;
     agnus.start_blit();
     run_blit(&mut agnus, &ram);
-    assert_eq!(ram.peek(0x4000), 0x7FFF);
+    assert_eq!(ram.peek(0x4000), 0xFFFF);
 }
 
 #[test]
-fn exclusive_fill_inverts_inclusive_result_plus_one() {
-    // EFE samples carry-XOR-d (the state BEFORE the toggle). For $8001:
-    //   bit 0 : d=1, carry 0→1, out = 1^1 = 0
-    //   bit 1..14: d=0, carry = 1, out = 1^0 = 1
-    //   bit 15 : d=1, carry 1→0, out = 0^1 = 1
-    // Output = $FFFE.
+fn exclusive_fill_keeps_the_right_outline_and_drops_the_left() {
+    // Exclusive fill leaves "the lines bordering the right edge of filled
+    // regions but deleting the lines bordering the left edge" (Amiga
+    // Hardware Reference Manual, 1985, chapter 6). The output is state XOR
+    // input, so $8001 keeps bit 0, fills bits 1-14 and drops bit 15.
     let mut agnus = Agnus::new();
     let ram = TestRam::new();
     ram.poke(0x3000, 0x8001);
@@ -324,7 +321,7 @@ fn exclusive_fill_inverts_inclusive_result_plus_one() {
     agnus.bltsize = (1 << 6) | 1;
     agnus.start_blit();
     run_blit(&mut agnus, &ram);
-    assert_eq!(ram.peek(0x4000), 0xFFFE);
+    assert_eq!(ram.peek(0x4000), 0x7FFF);
 }
 
 // ────────────────────────────────────────────────────────────────

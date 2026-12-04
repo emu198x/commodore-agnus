@@ -309,3 +309,38 @@ fn disabled_b_retains_its_captured_hold_while_b_dma_advances_the_barrel_shifter(
         );
     }
 }
+
+/// The four fills the *Amiga Hardware Reference Manual* (1985, chapter 6,
+/// "Area Fill Mode") works through for the pattern `00100100-00011000`:
+/// inclusive and exclusive fill, each with the fill carry-in clear and set.
+/// Fill runs from the rightmost bit; each 1 flips the fill state.
+#[test]
+fn area_fill_matches_the_hardware_reference_manual_examples() {
+    const PATTERN: u16 = 0b0010_0100_0001_1000;
+    const DESC: u16 = 0x0002;
+    const FCI: u16 = 0x0004;
+    const IFE: u16 = 0x0008;
+    const EFE: u16 = 0x0010;
+    for (mode, expected) in [
+        (IFE, 0b0011_1100_0001_1000),
+        (EFE, 0b0001_1100_0000_1000),
+        (IFE | FCI, 0b1110_0111_1111_1111),
+        (EFE | FCI, 0b1110_0011_1111_0111),
+    ] {
+        let mut chip = chip(9, true, 1);
+        chip.bltcon0 = 0x09f0; // D = A
+        chip.bltcon1 = DESC | mode;
+        chip.start_blit();
+        let mut bus = Bus::default();
+        bus.memory.insert(0x1000, PATTERN);
+        startup(&mut chip, &mut bus);
+        let _ = chip.run_blit_to_completion(&mut bus);
+        let writes: Vec<_> = bus
+            .events
+            .iter()
+            .filter(|event| event.1 == 'W')
+            .map(|event| event.3)
+            .collect();
+        assert_eq!(writes, vec![expected], "BLTCON1 fill bits {mode:#06x}");
+    }
+}
