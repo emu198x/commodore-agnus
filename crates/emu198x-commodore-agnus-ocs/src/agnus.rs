@@ -832,16 +832,22 @@ impl BlitterAreaRuntime {
         }
         if self.fill_enabled {
             let mut filled = 0;
+            // From the rightmost bit, each 1 flips the fill state after its
+            // own output. Inclusive fill keeps both outline bits (state OR
+            // input); exclusive fill drops the left one (state XOR input).
+            // Amiga Hardware Reference Manual (1985), chapter 6, "Area Fill
+            // Mode": `00100100-00011000` fills to `00111100-00011000`
+            // inclusive and `00011100-00001000` exclusive.
             for bit in 0..16u16 {
                 let input = (result >> bit) & 1;
-                self.fill_carry ^= input;
                 let output = if self.efe {
                     self.fill_carry ^ input
                 } else if self.ife {
-                    self.fill_carry
+                    self.fill_carry | input
                 } else {
                     input
                 };
+                self.fill_carry ^= input;
                 filled |= output << bit;
             }
             result = filled;
