@@ -1663,8 +1663,27 @@ impl Agnus {
             let bpu = (bpu_bit3 << 3) | bpu_hi3;
             bpu.min(self.max_bitplanes)
         } else {
-            let bpl_bits = (self.dma_bplcon0() >> 12) & 0x07;
-            if bpl_bits > 6 { 6 } else { bpl_bits as u8 }
+            // The IC specs define BPU only as 0-6 (8371 spec 318071, 8375
+            // spec 390544). The bitplane request decoder on the 1983 Agnus
+            // logic, sheet 8, requests planes 1-4 for lores BPU=7 and no
+            // plane for hires BPU 5-7; the umbrella transcribes it in
+            // reference/by-topic/agnus/1983-agnus-mos-logic-schematics.md.
+            // A500 ECS and A500+ photos of vAmigaTS block0, fmode01 and
+            // modes0 agree. Denise decodes BPU from its own copy and still
+            // shows six lores planes for BPU=7 (emu198x/emu198x#2496).
+            let con0 = self.dma_bplcon0();
+            let bpu = ((con0 >> 12) & 0x07) as u8;
+            if con0 & 0x0040 != 0 {
+                // ECS super-hires: no source covers BPU above 2 yet, so
+                // keep the earlier clamp.
+                bpu.min(6)
+            } else if con0 & 0x8000 != 0 {
+                if bpu > 4 { 0 } else { bpu }
+            } else if bpu == 7 {
+                4
+            } else {
+                bpu
+            }
         }
     }
 
@@ -5246,6 +5265,54 @@ mod tests {
         assert_eq!(agnus.num_bitplanes(), 2);
         assert_eq!(bitplane_grants(&mut agnus, 0), 38, "BPL1 accesses/line");
         assert_eq!(bitplane_grants(&mut agnus, 1), 38, "BPL2 accesses/line");
+    }
+
+    #[test]
+    fn ocs_bpu_seven_fetches_four_lores_planes() {
+        let mut agnus = Agnus::new(); // max_bitplanes = 6
+        agnus.dmacon = DMACON_DMAEN | DMACON_BPLEN;
+        agnus.bplcon0 = 0x7000; // lores, BPU=7
+        agnus.ddfstrt = 0x38;
+        agnus.ddfstop = 0xD0;
+
+        assert_eq!(agnus.num_bitplanes(), 4);
+        for plane in 0..4u8 {
+            assert_eq!(
+                bitplane_grants(&mut agnus, plane),
+                20,
+                "BPL{} words/line",
+                plane + 1
+            );
+        }
+        for plane in 4..6u8 {
+            assert_eq!(
+                bitplane_grants(&mut agnus, plane),
+                0,
+                "BPL{} is not fetched",
+                plane + 1
+            );
+        }
+    }
+
+    #[test]
+    fn ocs_hires_bpu_five_to_seven_fetch_no_planes() {
+        for bpu in 5..8u16 {
+            let mut agnus = Agnus::new();
+            agnus.dmacon = DMACON_DMAEN | DMACON_BPLEN;
+            agnus.bplcon0 = 0x8000 | bpu << 12; // hires
+            agnus.ddfstrt = 0x3C;
+            agnus.ddfstop = 0xD4;
+
+            assert_eq!(agnus.num_bitplanes(), 0, "hires BPU={bpu}");
+            for plane in 0..6u8 {
+                assert_eq!(
+                    bitplane_grants(&mut agnus, plane),
+                    0,
+                    "hires BPU={bpu}: BPL{} is not fetched",
+                    plane + 1
+                );
+            }
+        }
     }
 
     #[test]
