@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-aga-v0.1.3...emu198x-commodore-agnus-aga-v0.1.4) - 2026-12-04
+
+### Changed
+
+- builds on emu198x-commodore-agnus-ocs 0.1.6; AGA decodes BPU through its own path, so its fetches do not change
+
+
 ## [0.1.3](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-aga-v0.1.2...emu198x-commodore-agnus-aga-v0.1.3) - 2026-12-04
 
 ### Fixed
