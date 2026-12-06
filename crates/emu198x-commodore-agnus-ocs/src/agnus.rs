@@ -1671,7 +1671,7 @@ impl Agnus {
             // A500 ECS and A500+ photos of vAmigaTS block0, fmode01 and
             // modes0 agree. Denise decodes BPU from its own copy and still
             // shows six lores planes for BPU=7 (emu198x/emu198x#2496).
-            let con0 = self.dma_bplcon0();
+            let con0 = self.dma_bplcon0_for_resolution();
             let bpu = ((con0 >> 12) & 0x07) as u8;
             if con0 & 0x0040 != 0 {
                 // ECS super-hires: no source covers BPU above 2 yet, so
@@ -3488,8 +3488,9 @@ impl Agnus {
     }
 
     fn ddf_terminal_fetch_end(&self, matched_start: u16, stop: u16) -> u16 {
-        let hires = (self.dma_bplcon0() & 0x8000) != 0;
-        let shres = (self.dma_bplcon0() & 0x0040) != 0;
+        let con0 = self.dma_bplcon0_for_resolution();
+        let hires = con0 & 0x8000 != 0;
+        let shres = con0 & 0x0040 != 0;
         let fetch_width = self.bpl_dma_cadence_width();
         let fetchunit = if fetch_width <= 1 {
             8
@@ -3733,8 +3734,9 @@ impl Agnus {
     /// the validated, vAmiga-identical grids (unchanged by #30).
     fn bitplane_slot_at(&self) -> Option<u8> {
         let num_bpl = self.num_bitplanes();
-        let hires = (self.dma_bplcon0() & 0x8000) != 0;
-        let shres = (self.dma_bplcon0() & 0x0040) != 0;
+        let con0 = self.dma_bplcon0_for_resolution();
+        let hires = con0 & 0x8000 != 0;
+        let shres = con0 & 0x0040 != 0;
         let fetch_width = self.bpl_dma_cadence_width();
         let ddfstrt = self.ddf_start_match?;
         if self.agnus_id < 0x2000 && self.ocs_ddf_run_aborted {
@@ -3978,7 +3980,7 @@ impl Agnus {
         line_ccks: u16,
     ) {
         let width_words = self.bpl_dma_cadence_width();
-        let con0 = self.dma_bplcon0();
+        let con0 = self.dma_bplcon0_for_resolution();
         let (fetch_unit, fetch_start) =
             fetch_cadence(width_words, con0 & 0x8000 != 0, con0 & 0x0040 != 0);
         let max_planes = fetch_start.min(8) as u8;
@@ -4494,6 +4496,16 @@ impl Agnus {
     #[must_use]
     pub fn dma_bplcon0(&self) -> u16 {
         self.bplcon0_dma.unwrap_or(self.bplcon0)
+    }
+
+    fn dma_bplcon0_for_resolution(&self) -> u16 {
+        let con0 = self.dma_bplcon0();
+        // Bit 6 selects SHRES from the 8372A onwards.
+        if self.agnus_id < 0x2000 {
+            con0 & !bits::BPLCON0_SHRES
+        } else {
+            con0
+        }
     }
 
     pub fn write_ddfstrt(&mut self, val: u16) {
@@ -5337,6 +5349,57 @@ mod tests {
         assert_eq!(bitplane_grants(&mut hires, 0), 40);
         assert_eq!(hires.ddf_stop_match(), Some(0x00D4));
         assert_eq!(hires.ddf_fetch_end(), Some(0x00DB));
+    }
+
+    #[test]
+    fn ocs_fetch_cadence_ignores_bplcon0_bit_six() {
+        let requests = |mut agnus: Agnus, bplcon0, start, stop| {
+            let line_ccks = agnus.current_line_ccks();
+            agnus.dmacon = DMACON_DMAEN | DMACON_BPLEN;
+            agnus.write_bplcon0(bplcon0);
+            agnus.ddfstrt = start;
+            agnus.ddfstop = stop;
+            agnus.hpos = line_ccks - 1;
+
+            let mut trace = Vec::new();
+            for hpos in 0..line_ccks {
+                agnus.tick_cck();
+                if let Some(request) = agnus.begin_dma_cck() {
+                    agnus.sample_bitplane_dma_address(request);
+                }
+                let _ = agnus.claim_dma_service();
+                agnus.generate_display_dma_request(true, false, line_ccks);
+                if let Some(request) = agnus.dma_pipeline().reservation() {
+                    trace.push((hpos, request.channel));
+                }
+            }
+            trace
+        };
+
+        for (mode, start, stop, words) in [(0x1000, 0x38, 0xd0, 20), (0x9000, 0x3c, 0xd4, 40)] {
+            let expected = requests(Agnus::new(), mode, start, stop);
+            assert_eq!(expected.len(), words);
+            let actual = requests(Agnus::new(), mode | 0x40, start, stop);
+            assert_eq!(
+                actual.len(),
+                words,
+                "OCS BPLCON0 = {mode:#06x} with bit 6 set"
+            );
+            assert_eq!(actual, expected);
+
+            let mut ocs = Agnus::new();
+            ocs.dmacon = DMACON_DMAEN | DMACON_BPLEN;
+            ocs.write_bplcon0(mode | 0x40);
+            ocs.ddfstrt = start;
+            ocs.ddfstop = stop;
+            assert_eq!(bitplane_grants(&mut ocs, 0), words);
+
+            let fat = || Agnus::new_fat_agnus_with_region(AgnusRegion::Pal);
+            let normal = requests(fat(), mode, start, stop);
+            let superhires = requests(fat(), mode | 0x40, start, stop);
+            assert!(!normal.is_empty());
+            assert!(superhires.len() > normal.len());
+        }
     }
 
     #[test]
