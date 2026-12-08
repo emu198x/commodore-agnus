@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.1.7...emu198x-commodore-agnus-ocs-v0.1.8) - 2026-12-08
+
+### Fixed
+
+- hold Agnus beam readback when external sync is absent
+
 ## [0.1.7](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.1.6...emu198x-commodore-agnus-ocs-v0.1.7) - 2026-12-06
 
 ### Fixed
