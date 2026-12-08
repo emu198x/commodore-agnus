@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-aga-v0.1.5...emu198x-commodore-agnus-aga-v0.1.6) - 2026-12-08
+
+### Fixed
+
+- Alice holds the beam registers while ERSY selects an absent external sync signal, through the shared Agnus OCS 0.1.8 core.
+
 ## [0.1.5](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-aga-v0.1.4...emu198x-commodore-agnus-aga-v0.1.5) - 2026-12-06
 
 ### Changed
