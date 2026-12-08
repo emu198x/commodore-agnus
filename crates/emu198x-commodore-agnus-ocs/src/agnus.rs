@@ -36,6 +36,7 @@ pub mod bits {
     pub const BPLCON0_UHRES: u16 = 0x0080;
     pub const BPLCON0_SHRES: u16 = 0x0040;
     pub const BPLCON0_LACE: u16 = 0x0004;
+    pub const BPLCON0_ERSY: u16 = 0x0002;
     /// BPU (number of bitplanes) field — 3 high bits at 14..12.
     pub const BPLCON0_BPU_MASK: u16 = 0x7000;
     pub const BPLCON0_BPU_SHIFT: u32 = 12;
@@ -1171,6 +1172,9 @@ pub struct Agnus {
     // DMA Registers
     pub dmacon: u16,
     pub bplcon0: u16,
+    // The enclosing machine snapshot versions this latch separately.
+    #[serde(skip)]
+    ersy_beam_readback: Option<[u16; 2]>,
     // Alice retains a separately timed DMA-side BPLCON0 copy. None allows
     // the existing direct-initialization surface until the first bus write.
     bplcon0_dma: Option<u16>,
@@ -1452,6 +1456,7 @@ impl Agnus {
             hpos: 0,
             dmacon: 0,
             bplcon0: 0,
+            ersy_beam_readback: None,
             bplcon0_dma: None,
             bplcon0_dma_pipeline: [None; 4],
             fmode_dma: None,
@@ -4451,9 +4456,15 @@ impl Agnus {
         }
     }
 
-    /// Write BPLCON0 ($DFF100). Straight store; Denise sees the same
-    /// value for mode bits.
+    /// Write BPLCON0 ($DFF100). ERSY selects external sync. In the absence
+    /// of that signal the CPU-visible beam registers hold their position
+    /// while the internal raster scheduler keeps running.
     pub fn write_bplcon0(&mut self, val: u16) {
+        if val & bits::BPLCON0_ERSY == 0 {
+            self.ersy_beam_readback = None;
+        } else if self.ersy_beam_readback.is_none() {
+            self.ersy_beam_readback = Some([self.vposr(), self.vhposr()]);
+        }
         if self.max_bitplanes == 8 {
             // The connected RGA stages already retain selected display cells.
             // BPLCON0_delayed copies the register after two ordinary edges;
@@ -5052,10 +5063,29 @@ pub trait BlitterBus {
 }
 
 impl Agnus {
+    /// Return the held VPOSR and VHPOSR values for an enclosing snapshot.
+    #[must_use]
+    pub fn ersy_beam_readback(&self) -> Option<[u16; 2]> {
+        self.ersy_beam_readback
+    }
+
+    /// Restore the held beam registers after deserializing the chip.
+    /// Legacy snapshots with ERSY set seed the latch from the saved beam.
+    pub fn restore_ersy_beam_readback(&mut self, readback: Option<[u16; 2]>) {
+        self.ersy_beam_readback = None;
+        if self.bplcon0 & bits::BPLCON0_ERSY != 0 {
+            self.ersy_beam_readback =
+                Some(readback.unwrap_or_else(|| [self.vposr(), self.vhposr()]));
+        }
+    }
+
     /// Read VPOSR ($DFF004): bit 15 = LOF, bits 14-8 = agnus_id, bit 0
     /// = vpos high bit (vpos bit 8). Bits 7-1 are unused.
     #[must_use]
     pub fn vposr(&self) -> u16 {
+        if let Some([vposr, _]) = self.ersy_beam_readback {
+            return vposr;
+        }
         let mut v = self.agnus_id & 0x7F00;
         if self.lof {
             v |= 0x8000;
@@ -5066,6 +5096,9 @@ impl Agnus {
     /// Read VHPOSR ($DFF006): vpos low 8 bits + hpos low 8 bits.
     #[must_use]
     pub fn vhposr(&self) -> u16 {
+        if let Some([_, vhposr]) = self.ersy_beam_readback {
+            return vhposr;
+        }
         ((self.vpos & 0xFF) << 8) | (self.hpos & 0xFF)
     }
 
@@ -6889,6 +6922,33 @@ mod tests {
         assert!(plan.blitter_dma_progress_granted);
         assert!(plan.blitter_chip_bus_granted);
         assert!(!plan.cpu_chip_bus_granted);
+    }
+
+    #[test]
+    fn ersy_without_external_sync_holds_beam_readback_until_cleared() {
+        let mut agnus = Agnus::new_with_region(AgnusRegion::Pal);
+        agnus.vpos = 255;
+        agnus.hpos = agnus.current_line_ccks() - 2;
+        let beam_before = (agnus.vposr(), agnus.vhposr());
+
+        agnus.write_bplcon0(0x0102);
+        for _ in 0..4 {
+            agnus.tick_cck();
+        }
+        assert_eq!(agnus.vpos, 256);
+        assert_eq!((agnus.vposr(), agnus.vhposr()), beam_before);
+
+        agnus.write_bplcon0(0x1302);
+        assert_eq!((agnus.vposr(), agnus.vhposr()), beam_before);
+
+        agnus.write_bplcon0(0x1300);
+        let live_beam = (agnus.vposr(), agnus.vhposr());
+        assert_ne!(live_beam.0, beam_before.0);
+        assert_ne!(live_beam.1, beam_before.1);
+
+        agnus.write_bplcon0(0x1302);
+        agnus.tick_cck();
+        assert_eq!((agnus.vposr(), agnus.vhposr()), live_beam);
     }
 
     // ---------- region + line-length alternation ----------
