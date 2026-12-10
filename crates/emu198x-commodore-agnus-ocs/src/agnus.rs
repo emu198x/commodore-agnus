@@ -4465,18 +4465,22 @@ impl Agnus {
         } else if self.ersy_beam_readback.is_none() {
             self.ersy_beam_readback = Some([self.vposr(), self.vhposr()]);
         }
-        if self.max_bitplanes == 8 {
-            // The connected RGA stages already retain selected display cells.
-            // BPLCON0_delayed copies the register after two ordinary edges;
-            // only the direct endpoint API folds in the two selected cells.
-            self.bplcon0_dma.get_or_insert(self.bplcon0);
-            let stage = if self.dma_pipeline.stages_started() {
-                1
-            } else {
-                3
-            };
-            self.bplcon0_dma_pipeline[stage] = Some(val);
-        }
+        // The DMA sequencer reads a delayed copy of BPLCON0 on every Agnus,
+        // not only Alice. In the vAmigaTS Agnus/Registers/DMACON bpumod and
+        // resmod A500 OCS photos, a mid-line change to the plane count or
+        // HIRES reaches the fetch pattern about two colour clocks after the
+        // write (emu198x#2495). The original Agnus and the 8372A take the
+        // short stage; Alice keeps its own stage choice. The connected RGA
+        // stages already retain selected display cells. BPLCON0_delayed
+        // copies the register after two ordinary edges; only the direct
+        // endpoint API folds in the two selected cells.
+        self.bplcon0_dma.get_or_insert(self.bplcon0);
+        let stage = if self.max_bitplanes != 8 || self.dma_pipeline.stages_started() {
+            1
+        } else {
+            3
+        };
+        self.bplcon0_dma_pipeline[stage] = Some(val);
         self.bplcon0 = val;
     }
 
@@ -5382,6 +5386,31 @@ mod tests {
         assert_eq!(bitplane_grants(&mut hires, 0), 40);
         assert_eq!(hires.ddf_stop_match(), Some(0x00D4));
         assert_eq!(hires.ddf_fetch_end(), Some(0x00DB));
+    }
+
+    /// Dirk Hoffmann's vAmigaTS, Agnus/Registers/DMACON bpumod1 and resmod1,
+    /// A500 OCS photos (commit 119af0adc097a93ce5b6d3bfd30f72efd44f0fa8): a
+    /// BPLCON0 write part-way through a line changes the plane count or
+    /// resolution of the fetch pattern after Agnus's register stage, not at
+    /// the write.
+    #[test]
+    fn ocs_bplcon0_write_reaches_the_fetch_sequencer_after_the_register_stage() {
+        let mut agnus = Agnus::new_with_region(AgnusRegion::Pal);
+        agnus.write_bplcon0(0x4200);
+        for _ in 0..4 {
+            agnus.tick_cck();
+        }
+        assert_eq!(agnus.num_bitplanes(), 4);
+
+        agnus.write_bplcon0(0x3200);
+        assert_eq!(
+            agnus.num_bitplanes(),
+            4,
+            "the write must not reach the fetch sequencer at once",
+        );
+        agnus.tick_cck();
+        agnus.tick_cck();
+        assert_eq!(agnus.num_bitplanes(), 3);
     }
 
     #[test]
