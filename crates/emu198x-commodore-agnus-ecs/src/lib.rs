@@ -46,7 +46,7 @@ pub const BEAMCON0_VARHSYEN: u16 = 0x0100;
 pub const BEAMCON0_VARVSYEN: u16 = 0x0200;
 /// Bit 10: redirect composite sync output path.
 pub const BEAMCON0_CSCBEN: u16 = 0x0400;
-/// Bit 11: disable long-line / short-line toggle (not emulated).
+/// Bit 11: disable long-line / short-line toggle.
 pub const BEAMCON0_LOLDIS: u16 = 0x0800;
 /// Bit 12: enable programmable vertical blanking window (`VBSTRT/VBSTOP`).
 pub const BEAMCON0_VARVBEN: u16 = 0x1000;
