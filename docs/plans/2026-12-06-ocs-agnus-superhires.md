@@ -4,7 +4,7 @@
 2. Decode resolution from the DMA-stage BPLCON0 value with the SHRES input qualified by Agnus generation. Preserve the raw register and the existing delayed state. Use the qualified value in the request sequencer, the slot query and non-AGA plane decoding.
 3. Run formatting, Clippy and workspace tests. Track the board replay in emu198x/emu198x#2499 after the Denise and Agnus releases are consumed.
 
-The shared `reference/by-system/commodore-amiga/amiga-custom-chips-reference.md`
+The Amiga Hardware Reference Manual, 3rd edition (Commodore-Amiga / Addison-Wesley),
 lists bit 6 as unused on OCS and SHRES on ECS and later. The same register
 reaches Denise separately through the board mirror.
 
