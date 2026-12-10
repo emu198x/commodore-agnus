@@ -1670,9 +1670,9 @@ impl Agnus {
         } else {
             // The IC specs define BPU only as 0-6 (8371 spec 318071, 8375
             // spec 390544). The bitplane request decoder on the 1983 Agnus
-            // logic, sheet 8, requests planes 1-4 for lores BPU=7 and no
-            // plane for hires BPU 5-7; the umbrella transcribes it in
-            // reference/by-topic/agnus/1983-agnus-mos-logic-schematics.md.
+            // logic (Agnus MOS Logic, internal logic schematics, Amiga
+            // Corporation, 1983), sheet 8, requests planes 1-4 for lores
+            // BPU=7 and no plane for hires BPU 5-7.
             // A500 ECS and A500+ photos of vAmigaTS block0, fmode01 and
             // modes0 agree. Denise decodes BPU from its own copy and still
             // shows six lores planes for BPU=7 (emu198x/emu198x#2496).
