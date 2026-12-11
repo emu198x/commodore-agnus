@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.9](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.1.8...emu198x-commodore-agnus-ocs-v0.1.9) - 2026-12-11
+
+### Fixed
+
+- switch the fetch pattern after BPLCON0's register stage, not at the write
+
 ## [0.1.8](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.1.7...emu198x-commodore-agnus-ocs-v0.1.8) - 2026-12-08
 
 ### Fixed
