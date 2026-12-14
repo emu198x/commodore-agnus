@@ -104,10 +104,6 @@ Dirk Hoffmann's, of real hardware running the vAmigaTS programs.
 - **Bitplane DMA switched off and on mid-line.** Hardware scrambles the
   playfield on those lines; this crate leaves it intact.
   ([emu198x#2488](https://github.com/emu198x/emu198x/issues/2488))
-- **Closing the vertical display window mid-line.** This crate stops
-  fetching at the close; hardware finishes the fetch unit under way, so the
-  line ends one fetch unit early.
-  ([emu198x#2492](https://github.com/emu198x/emu198x/issues/2492))
 - **A DIWSTRT write close to DDFSTRT.** The write is accepted one Copper step
   (2 colour clocks) later than on hardware, and the picture starts a line
   early.

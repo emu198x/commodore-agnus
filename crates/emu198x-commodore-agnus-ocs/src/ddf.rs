@@ -176,15 +176,7 @@ impl DisplayDmaSequencer {
             }
             self.previous_enable = enable;
         }
-        if self.run == 2 {
-            self.run = 0;
-            self.stopping = match self.stopping {
-                0 => 1,
-                1 => 2,
-                other => other,
-            };
-        }
-        self.disable(input);
+        self.clock_disable(input);
     }
 
     fn original_comparators(&mut self, input: DisplayDmaInputs) {
@@ -207,22 +199,100 @@ impl DisplayDmaSequencer {
         {
             self.run = -1;
         }
-        if self.run == 2 {
-            if self.stopping == 1 {
-                self.stopping = 2;
-            }
-            self.run = 0;
-        }
-        self.disable(input);
+        self.clock_disable(input);
     }
 
-    fn disable(&mut self, input: DisplayDmaInputs) {
-        if (!input.dma || !input.vertical) && self.run == 1 {
+    fn clock_disable(&mut self, input: DisplayDmaInputs) {
+        // The onoff1 A500 captures bracket the vertical-only stop inside a
+        // lores fetch unit. Retire it on the four-CCK sequencer boundary.
+        let lores_close = !input.alice && input.fetch_start == 8 && input.dma && !input.vertical;
+        let stop_boundary = self.cycle.is_multiple_of(4);
+        if self.run == 2 && (!lores_close || stop_boundary) {
+            self.run = 0;
+            if input.enhanced || self.stopping == 1 {
+                self.stopping = (self.stopping + 1).min(2);
+            }
+        }
+
+        if self.run == 1 && (!input.dma || !input.vertical) {
             self.run = 2;
             if self.stopping == 1 {
                 self.stopping = 2;
                 self.run = 0;
+            } else if lores_close && stop_boundary {
+                self.run = 0;
+                if input.enhanced && self.stopping == 0 {
+                    self.stopping = 1;
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn last_plane_one_request(
+        enhanced: bool,
+        alice: bool,
+        vertical_end: u16,
+        dma_end: u16,
+    ) -> Option<u16> {
+        let mut sequencer = DisplayDmaSequencer::default();
+        let mut last = None;
+        for hpos in 0..0x90 {
+            let request = sequencer.tick(DisplayDmaInputs {
+                hpos,
+                clock: true,
+                enhanced,
+                alice,
+                dma: hpos < dma_end,
+                vertical: hpos < vertical_end,
+                hard_limit_disabled: false,
+                start: 0x18,
+                stop: 0xd0,
+                fetch_unit: 8,
+                fetch_start: 8,
+                max_planes: 8,
+                planes: 1,
+                width_words: 1,
+                fmode: 0,
+            });
+            if request.is_some_and(|request| request.channel == DisplayDmaChannel::Bitplane(0)) {
+                last = Some(hpos);
+            }
+        }
+        last
+    }
+
+    #[test]
+    fn vertical_close_brackets_the_final_plane_one_request() {
+        // Dirk W. Hoffmann, vAmigaTS, onoff1 A500 OCS and ECS photos.
+        // The blue line $E6 closes two CCKs before purple line $86.
+        // These inputs reproduce the emulator trace for those writes.
+        for enhanced in [false, true] {
+            for (close, last) in [(0x74, 0x71), (0x76, 0x79), (0x78, 0x79)] {
+                assert_eq!(
+                    last_plane_one_request(enhanced, false, close, u16::MAX),
+                    Some(last),
+                    "vertical close at h=${close:02x}, enhanced={enhanced}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dma_disable_and_alice_keep_their_stop_timing() {
+        for enhanced in [false, true] {
+            assert_eq!(
+                last_plane_one_request(enhanced, false, u16::MAX, 0x76),
+                Some(0x71)
+            );
+        }
+        assert_eq!(
+            last_plane_one_request(true, true, 0x76, u16::MAX),
+            Some(0x71)
+        );
     }
 }
