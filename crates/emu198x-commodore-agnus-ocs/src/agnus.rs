@@ -4705,16 +4705,16 @@ impl Agnus {
 
     /// Emit the one-shot main-finish source and arm observer-specific busy
     /// holds. Returns `true` only for the first emission of the current blit.
-    fn emit_blitter_finish(&mut self) -> bool {
+    fn emit_blitter_finish(&mut self, area_d_tail: bool) -> bool {
         if self.blitter_finish_emitted {
             return false;
         }
         self.blitter_finish_emitted = true;
-        // The source fires after the Copper has sampled this CCK but before a
-        // same-CCK CPU custom-register read. DMACONR therefore needs one
-        // retained CCK; Copper needs the finish CCK plus one more.
+        // Retain both observations on the source-finish CCK. A pre-AGA
+        // direct finish (line or D-disabled area) releases Copper on the
+        // next CCK, as seen in the vAmigaTS copbbusy and sblit photos.
         self.blitter_dmacon_busy_hold_ccks = 1;
-        self.blitter_copper_busy_hold_ccks = 2;
+        self.blitter_copper_busy_hold_ccks = if area_d_tail || self.is_alice() { 2 } else { 1 };
         true
     }
 
@@ -4794,7 +4794,7 @@ impl Agnus {
                     self.tick_blitter_cck(false, &mut discarded_bus)
                 }
                 BlitterCompletionPhase::FinalWrite { addr, value } => {
-                    let interrupt = self.is_alice() && self.emit_blitter_finish();
+                    let interrupt = self.is_alice() && self.emit_blitter_finish(true);
                     if progress_granted {
                         assert!(
                             self.admit_dma_transfer(DmaTransfer {
@@ -4873,7 +4873,7 @@ impl Agnus {
         let interrupt = if main_finishes && self.blitter_area_runtime.is_some_and(|area| area.use_d)
         {
             self.blitter_completion_phase = Some(BlitterCompletionPhase::FinalResult);
-            !self.is_alice() && self.emit_blitter_finish()
+            !self.is_alice() && self.emit_blitter_finish(true)
         } else {
             false
         };
@@ -4894,7 +4894,7 @@ impl Agnus {
             bus.write_word(transfer.address, value);
             self.finish_blitter_pipeline();
             return BlitterCckOutcome {
-                interrupt: self.emit_blitter_finish(),
+                interrupt: self.emit_blitter_finish(true),
                 bus_used: true,
             };
         }
@@ -4936,7 +4936,7 @@ impl Agnus {
         if done && self.blitter_completion_phase.is_none() {
             self.finish_blitter_pipeline();
             return BlitterCckOutcome {
-                interrupt: self.emit_blitter_finish(),
+                interrupt: self.emit_blitter_finish(false),
                 bus_used: allocated,
             };
         }
@@ -4986,7 +4986,7 @@ impl Agnus {
                 BlitterCompletionPhase::FinalWrite { addr, value } => {
                     // Alice's source finish advances at F+2 even when the
                     // buffered D transfer cannot yet enter the bus.
-                    let interrupt = self.is_alice() && self.emit_blitter_finish();
+                    let interrupt = self.is_alice() && self.emit_blitter_finish(true);
                     if !progress_granted {
                         return BlitterCckOutcome {
                             interrupt,
@@ -4996,7 +4996,7 @@ impl Agnus {
                     bus.write_word(addr, value);
                     self.finish_blitter_pipeline();
                     BlitterCckOutcome {
-                        interrupt: interrupt || self.emit_blitter_finish(),
+                        interrupt: interrupt || self.emit_blitter_finish(true),
                         bus_used: true,
                     }
                 }
@@ -5024,7 +5024,7 @@ impl Agnus {
                 interrupt: if self.is_alice() {
                     false
                 } else {
-                    self.emit_blitter_finish()
+                    self.emit_blitter_finish(true)
                 },
                 bus_used,
             };
@@ -5041,7 +5041,7 @@ impl Agnus {
 
         self.finish_blitter_pipeline();
         BlitterCckOutcome {
-            interrupt: self.emit_blitter_finish(),
+            interrupt: self.emit_blitter_finish(false),
             bus_used,
         }
     }
