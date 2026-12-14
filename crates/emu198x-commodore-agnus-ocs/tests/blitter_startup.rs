@@ -200,8 +200,6 @@ fn two_cell_blit_cannot_complete_during_startup() {
 
     agnus.tick_cck();
     assert!(!agnus.blitter_busy_visible());
-    assert!(agnus.blitter_busy_copper());
-    agnus.tick_cck();
     assert!(!agnus.blitter_busy_copper());
 }
 

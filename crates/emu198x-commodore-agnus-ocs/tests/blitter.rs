@@ -509,7 +509,7 @@ fn suppressed_onedot_d_updates_bzero_finishes_and_leaves_the_bus_free() {
 
         agnus.tick_cck();
         assert!(!agnus.blitter_busy_visible());
-        assert!(agnus.blitter_busy_copper());
+        assert_eq!(agnus.blitter_busy_copper(), agnus_id == 0x2300);
         agnus.tick_cck();
         assert!(!agnus.blitter_busy_copper());
     }
@@ -1005,6 +1005,9 @@ fn alice_source_finish_does_not_wait_for_final_d_bus_admission() {
     }
 }
 
+// Dirk Hoffmann, vAmigaTS, sblit4 and copbbusy0 hardware photos,
+// revision 119af0ad. The raster edges motivate the pre-AGA observer
+// regression; this test pins the modeled CCK, not a measured BFD pin.
 #[test]
 fn area_without_d_updates_bzero_and_finishes_on_final_op() {
     let mut agnus = Agnus::new();
@@ -1041,6 +1044,9 @@ fn area_without_d_updates_bzero_and_finishes_on_final_op() {
     assert!(!agnus.blitter_final_d_pending());
     assert!(agnus.blitter_busy_visible());
     assert!(agnus.blitter_busy_copper());
+    agnus.tick_cck();
+    assert!(!agnus.blitter_busy_visible());
+    assert!(!agnus.blitter_busy_copper());
 }
 
 #[test]
@@ -1081,6 +1087,9 @@ fn line_mode_finishes_with_its_final_d_write() {
     assert!(!agnus.blitter_busy);
     assert!(!agnus.blitter_final_d_pending());
     assert_ne!(ram.peek(0x2000), 0, "line result lands with completion");
+    assert!(agnus.blitter_busy_copper());
+    agnus.tick_cck();
+    assert!(!agnus.blitter_busy_copper());
 }
 
 #[test]
