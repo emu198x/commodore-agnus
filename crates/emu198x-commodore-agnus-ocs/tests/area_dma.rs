@@ -310,6 +310,52 @@ fn disabled_b_retains_its_captured_hold_while_b_dma_advances_the_barrel_shifter(
     }
 }
 
+#[test]
+fn disabled_b_uses_the_shift_captured_when_bltbdat_was_written() {
+    let mut chip = chip(1, false, 1);
+    chip.bltcon0 = 0x01cc; // D=B, with B DMA disabled.
+    assert!(chip.write_blitter_register(0x042, 0x4000));
+    assert!(chip.write_blitter_register(0x072, 0xf00f));
+    assert!(chip.write_blitter_register(0x042, 0x0000));
+    chip.start_blit();
+
+    let mut bus = Bus::default();
+    startup(&mut chip, &mut bus);
+    let _ = chip.run_blit_to_completion(&mut bus);
+    assert_eq!(bus.memory.get(&0x4000), Some(&0x0f00));
+}
+
+/// The area rows in Dirk W. Hoffmann's vAmigaTS barrel1 fixture
+/// (Agnus/Blitter/misc/barrel1, A500 ECS photo) exercise these sequences.
+#[test]
+fn disabled_b_keeps_the_hold_across_blits_and_clears_the_previous_input() {
+    for (desc, expected) in [(0, 0x33ff), (2, 0xcc33)] {
+        let mut chip = chip(1, false, 1);
+        let mut bus = Bus::default();
+        assert!(chip.write_blitter_register(0x040, 0x01cc));
+        assert!(chip.write_blitter_register(0x042, desc));
+        assert!(chip.write_blitter_register(0x072, 0x3333));
+        assert!(chip.write_blitter_register(0x042, 0x8000 | desc));
+        assert!(chip.write_blitter_register(0x072, 0xffcc));
+
+        for (address, word) in [
+            (0x4000, expected),
+            (0x4002, expected),
+            (0x4004, if desc == 0 { 0x00ff } else { 0xcc00 }),
+        ] {
+            if address == 0x4004 {
+                assert!(chip.write_blitter_register(0x072, 0xffcc));
+            }
+            chip.blt_dpt = address;
+            chip.start_blit();
+            bus.events.clear();
+            startup(&mut chip, &mut bus);
+            let _ = chip.run_blit_to_completion(&mut bus);
+            assert_eq!(bus.memory.get(&address), Some(&word));
+        }
+    }
+}
+
 /// The four fills the *Amiga Hardware Reference Manual* (1985, chapter 6,
 /// "Area Fill Mode") works through for the pattern `00100100-00011000`:
 /// inclusive and exclusive fill, each with the fill carry-in clear and set.

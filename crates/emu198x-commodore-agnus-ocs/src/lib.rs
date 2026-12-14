@@ -8,6 +8,7 @@ mod agnus;
 mod copper;
 mod ddf;
 mod dma;
+pub mod snapshot_layout;
 
 pub use agnus::bits;
 pub use agnus::{
