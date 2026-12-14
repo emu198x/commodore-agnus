@@ -203,9 +203,12 @@ impl DisplayDmaSequencer {
     }
 
     fn clock_disable(&mut self, input: DisplayDmaInputs) {
-        // The onoff1 A500 captures bracket the vertical-only stop inside a
-        // lores fetch unit. Retire it on the four-CCK sequencer boundary.
-        let lores_close = !input.alice && input.fetch_start == 8 && input.dma && !input.vertical;
+        // The onoff1 A500 and A1200 captures bracket the vertical-only stop
+        // inside a lores fetch unit. On Alice this is qualified at FMODE 0.
+        let lores_close = input.fetch_start == 8
+            && (!input.alice || input.fmode & 3 == 0)
+            && input.dma
+            && !input.vertical;
         let stop_boundary = self.cycle.is_multiple_of(4);
         if self.run == 2 && (!lores_close || stop_boundary) {
             self.run = 0;
@@ -268,31 +271,27 @@ mod tests {
 
     #[test]
     fn vertical_close_brackets_the_final_plane_one_request() {
-        // Dirk W. Hoffmann, vAmigaTS, onoff1 A500 OCS and ECS photos.
+        // Dirk W. Hoffmann, vAmigaTS, onoff1 A500 OCS, ECS and A1200 photos.
         // The blue line $E6 closes two CCKs before purple line $86.
         // These inputs reproduce the emulator trace for those writes.
-        for enhanced in [false, true] {
+        for (enhanced, alice) in [(false, false), (true, false), (true, true)] {
             for (close, last) in [(0x74, 0x71), (0x76, 0x79), (0x78, 0x79)] {
                 assert_eq!(
-                    last_plane_one_request(enhanced, false, close, u16::MAX),
+                    last_plane_one_request(enhanced, alice, close, u16::MAX),
                     Some(last),
-                    "vertical close at h=${close:02x}, enhanced={enhanced}"
+                    "vertical close at h=${close:02x}, enhanced={enhanced}, alice={alice}"
                 );
             }
         }
     }
 
     #[test]
-    fn dma_disable_and_alice_keep_their_stop_timing() {
-        for enhanced in [false, true] {
+    fn dma_disable_keeps_its_stop_timing() {
+        for (enhanced, alice) in [(false, false), (true, false), (true, true)] {
             assert_eq!(
-                last_plane_one_request(enhanced, false, u16::MAX, 0x76),
+                last_plane_one_request(enhanced, alice, u16::MAX, 0x76),
                 Some(0x71)
             );
         }
-        assert_eq!(
-            last_plane_one_request(true, true, 0x76, u16::MAX),
-            Some(0x71)
-        );
     }
 }
