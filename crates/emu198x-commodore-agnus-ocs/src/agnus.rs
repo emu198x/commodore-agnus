@@ -796,14 +796,6 @@ impl BlitterAreaRuntime {
         BlitterDmaOp::Internal
     }
 
-    fn shift_word(self, raw: u16, previous: u16, shift: u16) -> u16 {
-        if self.desc {
-            (((u32::from(raw) << 16) | u32::from(previous)) >> (16 - shift)) as u16
-        } else {
-            (((u32::from(previous) << 16) | u32::from(raw)) >> shift) as u16
-        }
-    }
-
     fn hold_a(&mut self, first_mask: u16, last_mask: u16) {
         let mut masked = self.a_raw;
         if self.words_remaining_in_row == self.width_words {
@@ -812,12 +804,12 @@ impl BlitterAreaRuntime {
         if self.words_remaining_in_row == 1 {
             masked &= last_mask;
         }
-        self.a_hold = self.shift_word(masked, self.a_prev, self.a_shift);
+        self.a_hold = blitter_shift_word(masked, self.a_prev, self.a_shift, self.desc);
         self.a_prev = masked;
     }
 
     fn hold_b(&mut self) {
-        self.b_hold = self.shift_word(self.b_raw, self.b_prev, self.b_shift);
+        self.b_hold = blitter_shift_word(self.b_raw, self.b_prev, self.b_shift, self.desc);
         self.b_prev = self.b_raw;
     }
 
@@ -1437,6 +1429,18 @@ pub struct Agnus {
     /// Total VBLs since construction. Diagnostic — incremented every
     /// time `tick_cck` wraps vpos.
     pub vbl_count: u64,
+    /// Shifted B hold and previous barrel-shifter input. Before a B load,
+    /// the absent latch also allows older saves to use their raw B register.
+    #[serde(with = "crate::snapshot_layout::b_shift_latch")]
+    b_shift_latch: Option<(u16, u16)>,
+}
+
+fn blitter_shift_word(raw: u16, previous: u16, shift: u16, desc: bool) -> u16 {
+    if desc {
+        (((u32::from(raw) << 16) | u32::from(previous)) >> (16 - shift)) as u16
+    } else {
+        (((u32::from(previous) << 16) | u32::from(raw)) >> shift) as u16
+    }
 }
 
 struct FinalResultBus;
@@ -1548,6 +1552,7 @@ impl Agnus {
             lol: false,
             lol_toggle: false,
             vbl_count: 0,
+            b_shift_latch: None,
         }
     }
 
@@ -2492,6 +2497,7 @@ impl Agnus {
         }
         if area.use_b && phase == 2 {
             area.hold_b();
+            self.b_shift_latch = Some((area.b_hold, area.b_prev));
         }
 
         if area.phase == 0 {
@@ -2568,6 +2574,9 @@ impl Agnus {
     fn init_incremental_blitter_runtime(&mut self) {
         self.blitter_line_runtime = None;
         self.blitter_area_runtime = None;
+        if let Some((_, previous)) = self.b_shift_latch.as_mut() {
+            *previous = 0;
+        }
         if (self.bltcon1 & 0x0001) == 0 {
             // Effective size from start_blit_with_size — full width for
             // ECS large blits, legacy-decoded otherwise (#36).
@@ -2586,11 +2595,10 @@ impl Agnus {
                 phase: 0,
                 pipeline_primed: false,
                 a_hold: 0,
-                b_hold: if desc {
-                    (u32::from(self.blt_bdat) << ((self.bltcon1 >> 12) & 0xF)) as u16
-                } else {
-                    self.blt_bdat >> ((self.bltcon1 >> 12) & 0xF)
-                },
+                b_hold: self.b_shift_latch.map_or_else(
+                    || blitter_shift_word(self.blt_bdat, 0, self.bltcon1 >> 12, desc),
+                    |(hold, _)| hold,
+                ),
                 pending_result: 0,
                 destination_words_remaining_in_row: width_words,
                 result_words_remaining_in_row: width_words,
@@ -4627,6 +4635,28 @@ impl Agnus {
     /// Dispatch a CPU write to any blitter register ($040..=$074).
     /// Returns `true` if the offset is a blitter register (handled or
     /// silently dropped on the unused slots), `false` otherwise.
+    /// Return the shifted hold and previous input for a versioned board save.
+    pub const fn blitter_b_shift_latch(&self) -> Option<(u16, u16)> {
+        self.b_shift_latch
+    }
+
+    /// Restore the B shifter latch from a versioned board save.
+    pub fn restore_blitter_b_shift_latch(&mut self, latch: Option<(u16, u16)>) {
+        self.b_shift_latch = latch;
+    }
+
+    fn write_bltbdat(&mut self, val: u16) {
+        let previous = self.b_shift_latch.map_or(0, |(_, previous)| previous);
+        let held = blitter_shift_word(val, previous, self.bltcon1 >> 12, self.bltcon1 & 2 != 0);
+        self.blt_bdat = val;
+        self.b_shift_latch = Some((held, val));
+        if let Some(area) = self.blitter_area_runtime.as_mut() {
+            area.b_hold = held;
+            area.b_prev = val;
+            area.b_raw = val;
+        }
+    }
+
     /// Writing BLTSIZE ($058) triggers `start_blit()`. If another operation
     /// is active, its scheduled state is overwritten; the caller must not
     /// synchronously complete the old operation before applying the write.
@@ -4664,7 +4694,7 @@ impl Agnus {
             0x064 => self.blt_amod = (val & 0xFFFE) as i16,
             0x066 => self.blt_dmod = (val & 0xFFFE) as i16,
             0x070 => self.blt_cdat = val,
-            0x072 => self.blt_bdat = val,
+            0x072 => self.write_bltbdat(val),
             0x074 => self.blt_adat = val,
             // Unused / ECS-only slots in the blitter range.
             0x05A..=0x05E | 0x068..=0x06E | 0x076..=0x07A => {}
