@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.10](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-aga-v0.1.9...emu198x-commodore-agnus-aga-v0.1.10) - 2026-12-15
+
+### Changed
+
+- Use Agnus OCS 0.1.12, which completes the pending Alice fetch at a low-resolution vertical stop.
+
 ## [0.1.9](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-aga-v0.1.8...emu198x-commodore-agnus-aga-v0.1.9) - 2026-12-14
 
 ### Fixed
