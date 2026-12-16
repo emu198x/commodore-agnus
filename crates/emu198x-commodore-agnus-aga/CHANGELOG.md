@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-aga-v0.2.2...emu198x-commodore-agnus-aga-v0.2.3) - 2026-12-16
+
+### Fixed
+
+- keep an Alice bitplane's address when it shares a refresh slot
+
 ## [0.2.2](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-aga-v0.2.1...emu198x-commodore-agnus-aga-v0.2.2) - 2026-12-16
 
 ### Fixed
