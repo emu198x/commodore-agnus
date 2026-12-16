@@ -94,10 +94,6 @@ Dirk Hoffmann's, of real hardware running the vAmigaTS programs.
 - **Display fetch after DDFSTRT = DDFSTOP = $00 or $D8 (OCS).** Hardware shows
   full-width bitplane rows on the following lines; this crate fetches nothing.
   ([emu198x#2491](https://github.com/emu198x/emu198x/issues/2491))
-- **A fetch that never reaches DDFSTOP (ECS).** Hardware keeps fetching to the
-  end of the line, and the next lines show bitplane data from the left edge.
-  This crate stops at the fixed right limit.
-  ([emu198x#2490](https://github.com/emu198x/emu198x/issues/2490))
 - **A DIWSTRT write close to DDFSTRT (OCS).** The write is accepted one Copper
   step (2 colour clocks) later than on hardware, and the picture starts a line
   early.
