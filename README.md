@@ -141,6 +141,9 @@ These are places where I don't know that the crates are right.
   into one visible event, at horizontal position 84 for CIA-A and `$66` for
   CIA-B. The source calls both approximations until the sync waveform and the
   CIA's input delay are modelled separately.
+- **The last D write of a BLTPRI blit on Alice.** It keeps its priority over
+  the CPU, as photos of an ECS A500 show. I have no A1200 photo to check it
+  against.
 - **Sprite DMA switched on or off mid-line on Alice.** The timing comes from
   photos of OCS and ECS A500s. I have no A1200 photo to check it against.
   ([emu198x#2786](https://github.com/emu198x/emu198x/issues/2786))

@@ -799,7 +799,7 @@ fn pre_aga_area_final_d_orders_finish_result_and_write() {
     assert!(agnus.blitter_busy, "the final-D pipeline remains active");
     assert!(
         !agnus.blitter_nasty_active(),
-        "pre-AGA nasty ownership ends at main finish",
+        "the result stage needs no chip-bus cell",
     );
     assert!(agnus.blitter_busy_visible(), "DMACONR holds busy through F");
     assert!(agnus.blitter_busy_copper(), "Copper holds busy through F");
@@ -815,7 +815,10 @@ fn pre_aga_area_final_d_orders_finish_result_and_write() {
     let result = tick_live(&mut agnus, &ram, false);
     assert_eq!(result, BlitterCckOutcome::default());
     assert!(agnus.blitter_busy);
-    assert!(!agnus.blitter_nasty_active());
+    assert!(
+        agnus.blitter_nasty_active(),
+        "the final D write keeps the blitter's priority over the CPU",
+    );
     assert!(!agnus.blitter_busy_visible(), "DMACONR releases at F+1");
     assert!(agnus.blitter_busy_copper(), "Copper remains busy at F+1");
     assert_eq!(agnus.blitter_completion_phase(), "final-write");
@@ -829,7 +832,7 @@ fn pre_aga_area_final_d_orders_finish_result_and_write() {
         agnus.blitter_busy,
         "the final D waits for an admitted bus slot"
     );
-    assert!(!agnus.blitter_nasty_active());
+    assert!(agnus.blitter_nasty_active(), "a denied slot keeps priority");
     assert!(!agnus.blitter_busy_visible());
     assert!(
         !agnus.blitter_busy_copper(),
@@ -896,7 +899,7 @@ fn alice_area_completion_waits_for_final_d() {
     );
     assert!(
         !agnus.blitter_nasty_active(),
-        "Alice's internal completion tail must not own the chip bus",
+        "Alice's result stage needs no chip-bus cell",
     );
     assert_eq!(agnus.blitter_completion_ccks_remaining(), 2);
     assert!(agnus.blitter_busy_visible());
@@ -908,6 +911,10 @@ fn alice_area_completion_waits_for_final_d() {
     );
     assert_eq!(agnus.blitter_completion_ccks_remaining(), 1);
     assert!(!agnus.blitter_dzero);
+    assert!(
+        agnus.blitter_nasty_active(),
+        "Alice's final D write keeps its priority too",
+    );
     assert_eq!(ram.peek(0x2000), 0);
     assert!(agnus.blitter_busy_visible());
     assert!(agnus.blitter_busy_copper());
