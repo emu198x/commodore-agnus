@@ -63,7 +63,14 @@ pub fn verify(directory: &Path) -> Result<(), Box<dyn Error>> {
         agnus.ddfstop = stop;
         agnus.bplcon0 = 0x1000;
         agnus.dmacon = 0x0300;
-        agnus.hpos = length - 1;
+        // Let the installed DMA and vertical gates settle, as they have on a
+        // running chip, before the first recorded line.
+        agnus.hpos = length - 4;
+        while agnus.hpos != length - 1 {
+            agnus.generate_display_dma_request(true, false, length);
+            agnus.hpos += 1;
+        }
+        agnus.generate_display_dma_request(true, false, length);
         let mut actual = Vec::new();
         let write = |agnus: &mut Agnus| {
             if scenario != 6 {

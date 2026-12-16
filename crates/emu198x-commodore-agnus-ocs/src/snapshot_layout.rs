@@ -71,3 +71,29 @@ pub(crate) mod sprite_enable_history {
         }
     }
 }
+
+pub(crate) mod display_gate_delay {
+    use crate::ddf::GateDelay;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub(crate) fn serialize<S: Serializer>(
+        delay: &GateDelay,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if super::BEFORE_B_SHIFT_LATCH.with(std::cell::Cell::get) {
+            serializer.serialize_unit()
+        } else {
+            serializer.serialize_u8(delay.to_bits())
+        }
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<GateDelay, D::Error> {
+        if super::BEFORE_B_SHIFT_LATCH.with(std::cell::Cell::get) {
+            return Ok(GateDelay::default());
+        }
+        GateDelay::from_bits(u8::deserialize(deserializer)?)
+            .ok_or_else(|| D::Error::custom("invalid saved display gate delay"))
+    }
+}
