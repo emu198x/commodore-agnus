@@ -50,7 +50,7 @@ pub const PAL_LINES_PER_FRAME: u16 = 312;
 const DISK_DMA_SLOT_REQUEST_ALL: u8 = 0b111;
 
 /// Horizontal count at which the vertical counter steps to the new line.
-const VERTICAL_COUNT_STEP_HPOS: u16 = 2;
+pub(crate) const VERTICAL_COUNT_STEP_HPOS: u16 = 2;
 
 /// NTSC short-line length (227 CCKs). On NTSC, lines alternate
 /// between short (227) and long (228) every line — see
@@ -4371,6 +4371,36 @@ impl Agnus {
     /// DMACON changed in those two CCKs.
     pub fn restore_sprite_enable_history(&mut self, history: Option<[bool; 2]>) {
         self.sprite_enable_history = history.unwrap_or([self.dma_enabled(bits::DMACON_SPREN); 2]);
+    }
+
+    /// What the 8372A and Alice run logic remembers from earlier CCKs, packed
+    /// for saving. Original Agnus always returns 0.
+    #[must_use]
+    pub const fn display_gate_delay(&self) -> u8 {
+        self.display_dma_sequencer.delay().to_bits()
+    }
+
+    /// Restore what [`Self::display_gate_delay`] returned. A save made without
+    /// it takes the current BPLEN and `vertical`, the installed chip's vertical
+    /// window, which is right unless either changed in the last three CCKs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value sets bits that are never saved.
+    pub fn restore_display_gate_delay(
+        &mut self,
+        delay: Option<u8>,
+        vertical: bool,
+    ) -> Result<(), String> {
+        if let Some(bits) = delay {
+            let delay =
+                crate::ddf::GateDelay::from_bits(bits).ok_or("invalid saved display gate delay")?;
+            self.display_dma_sequencer.restore_delay(delay);
+        } else if self.agnus_id >= 0x2000 {
+            self.display_dma_sequencer
+                .settle_enhanced(self.dma_enabled(0x0100), vertical);
+        }
+        Ok(())
     }
 
     /// Claim the current memory action exactly once; retain its service

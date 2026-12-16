@@ -75,6 +75,7 @@ source, the row says so.
 | Blitter registers, minterms and fill (OCS) | *Amiga Hardware Reference Manual*, chapter 7 |
 | Area blitter DMA schedules (OCS) | vAmiga's compiled schedule table, 32 channel and fill programs |
 | DDF register writes (OCS) | FS-UAE reference output; 1,128 cases, which the corpus describes as software-reference evidence, not silicon traces |
+| When a bitplane run starts and stops (ECS and AGA) | The gates on Commodore's "Alice Logic, copper/bitplane logic" sheet (8374 R1, 1991). The clocks the sheet leaves open come from A500 photographs of vAmigaTS |
 | Kickstart 1.3 trackdisk blit (OCS) | A byte-for-byte copy of the source; no hardware source named |
 | Blitter start-up, line-mode bus, diagnostics, Alice's BPLCON0 stage | No source is named in the test files |
 | ECS BEAMCON0 bit layout | The *Hardware Reference Manual* and WinUAE, as the source comment states |
@@ -87,7 +88,7 @@ No test here compares a crate with a recording from a real Amiga.
 Every Emu198x chip shares one issue tracker, in the
 [emulator's repository](https://github.com/emu198x/emu198x/issues?q=is%3Aissue%20is%3Aopen%20label%3Achip%3Acommodore-agnus),
 where Agnus's issues carry the `chip:commodore-agnus` label. This list was
-last checked against it on 10 December 2026. The photographs mentioned are
+last checked against it on 16 December 2026. The photographs mentioned are
 Dirk Hoffmann's, of real hardware running the vAmigaTS programs.
 
 - **Display fetch after DDFSTRT = DDFSTOP = $00 or $D8 (OCS).** Hardware shows
@@ -97,30 +98,14 @@ Dirk Hoffmann's, of real hardware running the vAmigaTS programs.
   end of the line, and the next lines show bitplane data from the left edge.
   This crate stops at the fixed right limit.
   ([emu198x#2490](https://github.com/emu198x/emu198x/issues/2490))
-- **Where the display restarts after BPLEN is cleared in a run (ECS).** In one
-  photographed program the lower block starts about a third of the way across
-  the line; this crate does not reproduce that.
-  ([emu198x#2657](https://github.com/emu198x/emu198x/issues/2657))
-- **Bitplane DMA switched off and on mid-line.** Hardware scrambles the
-  playfield on those lines; this crate leaves it intact.
-  ([emu198x#2488](https://github.com/emu198x/emu198x/issues/2488))
-- **A DIWSTRT write close to DDFSTRT.** The write is accepted one Copper step
-  (2 colour clocks) later than on hardware, and the picture starts a line
+- **A DIWSTRT write close to DDFSTRT (OCS).** The write is accepted one Copper
+  step (2 colour clocks) later than on hardware, and the picture starts a line
   early.
   ([emu198x#2493](https://github.com/emu198x/emu198x/issues/2493))
-- **A Copper loop that strobes COPJMP.** It repeats every 12 colour clocks;
-  hardware takes 16.
-  ([emu198x#2487](https://github.com/emu198x/emu198x/issues/2487))
-- **The Copper program counter reloads at vertical blank with Copper DMA off.**
-  Hardware reads COP1LC only when the Copper next runs. The issue's lead is in
-  the machine's driver rather than in this crate.
-  ([emu198x#2486](https://github.com/emu198x/emu198x/issues/2486))
-- **The Copper's wait for the Blitter releases 2 colour clocks late** after
-  blits that do not use channel D and after line blits.
-  ([emu198x#2485](https://github.com/emu198x/emu198x/issues/2485))
-- **A CPU write to BLTBDAT does not pre-shift the B hold register.** On
-  hardware a blit without B DMA uses the pre-shifted word.
-  ([emu198x#2484](https://github.com/emu198x/emu198x/issues/2484))
+- **A late bitplane fetch that lands on a refresh slot (Alice).** The crate
+  gives the plane the refresh address, as an 8372A does. A1200 photographs show
+  that Alice does not.
+  ([emu198x#2799](https://github.com/emu198x/emu198x/issues/2799))
 - **Blitter line mode.** The crate never reads SIGN, ignores BLTADAT and the
   A masks, and does not write ASH back to BLTCON0.
   ([emu198x#2483](https://github.com/emu198x/emu198x/issues/2483))
@@ -151,6 +136,9 @@ These are places where I don't know that the crates are right.
 - **Sprite DMA switched on or off mid-line on Alice.** The timing comes from
   photos of OCS and ECS A500s. I have no A1200 photo to check it against.
   ([emu198x#2786](https://github.com/emu198x/emu198x/issues/2786))
+- **Bitplane DMA switched on or off mid-line on Alice.** The gates are from
+  Alice's own schematic, but the delay after a DMACON write comes from photos
+  of an A500 with an 8372A. I have no A1200 photo of those programs.
 - **ECS programmable sync.** The ECS beam and sync windows are a coarse model
   in the emulator's own units, not a full sync and blank generator.
 
