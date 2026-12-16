@@ -49,6 +49,9 @@ pub const PAL_LINES_PER_FRAME: u16 = 312;
 
 const DISK_DMA_SLOT_REQUEST_ALL: u8 = 0b111;
 
+/// Horizontal count at which the vertical counter steps to the new line.
+const VERTICAL_COUNT_STEP_HPOS: u16 = 2;
+
 /// NTSC short-line length (227 CCKs). On NTSC, lines alternate
 /// between short (227) and long (228) every line — see
 /// `Agnus::lol` / `Agnus::lol_toggle`. The alternation provides the
@@ -4095,6 +4098,31 @@ impl Agnus {
         self.dma_enabled(0x0080) && self.hpos & 1 != 0 && self.dma_pipeline.address().is_none()
     }
 
+    /// Whether this CCK repeats the last one's horizontal parity and no
+    /// request has taken its cell, given the current line length.
+    ///
+    /// The Copper advances when bit 0 of the horizontal count toggles. A
+    /// 227-CCK line wraps from count 226 to 0, so count 0 is a cell the
+    /// Copper can claim but cannot use.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn copper_wrap_cell_available_with_timing(&self, line_ccks: u16) -> bool {
+        // LOL alternates at each line end while `lol_toggle` is set.
+        let last_line_ccks =
+            line_ccks - u16::from(self.lol) + u16::from(self.lol_toggle && !self.lol);
+        self.hpos == 0
+            && last_line_ccks & 1 != 0
+            && self.dma_enabled(0x0080)
+            && self.dma_pipeline.address().is_none()
+    }
+
+    /// Whether this is a free cell the Copper can claim but not use. See
+    /// [`Self::copper_wrap_cell_available_with_timing`].
+    #[must_use]
+    pub fn copper_wrap_cell_available(&self) -> bool {
+        self.copper_wrap_cell_available_with_timing(self.current_line_ccks())
+    }
+
     pub fn validate_display_dma_sequencer(&self) -> Result<(), String> {
         self.display_dma_sequencer.validate()
     }
@@ -5113,27 +5141,89 @@ impl Agnus {
         }
     }
 
+    /// The vertical count and LOF, given the field length passed to
+    /// [`Self::tick_cck_with_timing`].
+    ///
+    /// The vertical counter steps two CCKs after the horizontal counter
+    /// wraps, so horizontal counts 0 and 1 still hold the old line. VPOSR,
+    /// VHPOSR and the Copper comparator all see this count. `vpos` itself
+    /// names the line the beam is on and changes at the wrap.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn vertical_count_with_timing(&self, short_field_lines: u16) -> (u16, bool) {
+        if self.hpos >= VERTICAL_COUNT_STEP_HPOS {
+            return (self.vpos, self.lof);
+        }
+        if let Some(line) = self.vpos.checked_sub(1) {
+            return (line, self.lof);
+        }
+        // LACE toggles LOF at each field end.
+        let interlace = self.bplcon0 & bits::BPLCON0_LACE != 0;
+        let lof = self.lof != interlace;
+        (short_field_lines + u16::from(interlace && lof) - 1, lof)
+    }
+
+    /// The vertical count and LOF. See [`Self::vertical_count_with_timing`].
+    #[must_use]
+    pub fn vertical_count(&self) -> (u16, bool) {
+        self.vertical_count_with_timing(self.fixed_field_lines_before_lace())
+    }
+
+    /// VPOSR and VHPOSR as a read `ahead` CCKs (0 or 1) after the current
+    /// count sees them, given the active line and field lengths.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn beam_readback_with_timing(
+        &self,
+        ahead: u16,
+        line_ccks: u16,
+        short_field_lines: u16,
+    ) -> [u16; 2] {
+        debug_assert!(ahead < VERTICAL_COUNT_STEP_HPOS);
+        if let Some(held) = self.ersy_beam_readback {
+            return held;
+        }
+        let hpos = self.hpos + ahead;
+        let (hpos, (vpos, lof)) = if hpos >= line_ccks {
+            // The count has wrapped and the line has not stepped yet.
+            (hpos - line_ccks, (self.vpos, self.lof))
+        } else if hpos >= VERTICAL_COUNT_STEP_HPOS {
+            (hpos, (self.vpos, self.lof))
+        } else {
+            (hpos, self.vertical_count_with_timing(short_field_lines))
+        };
+        [
+            (self.agnus_id & 0x7F00) | (u16::from(lof) << 15) | ((vpos >> 8) & 0x0001),
+            ((vpos & 0xFF) << 8) | (hpos & 0xFF),
+        ]
+    }
+
+    /// VPOSR and VHPOSR as a read `ahead` CCKs (0 or 1) after the current
+    /// count sees them.
+    ///
+    /// A stock 68000 read is answered in the second half of its bus cell,
+    /// when the horizontal counter already holds the next count, so it
+    /// passes 1.
+    #[must_use]
+    pub fn beam_readback(&self, ahead: u16) -> [u16; 2] {
+        self.beam_readback_with_timing(
+            ahead,
+            self.current_line_ccks(),
+            self.fixed_field_lines_before_lace(),
+        )
+    }
+
     /// Read VPOSR ($DFF004): bit 15 = LOF, bits 14-8 = agnus_id, bit 0
     /// = vpos high bit (vpos bit 8). Bits 7-1 are unused.
     #[must_use]
     pub fn vposr(&self) -> u16 {
-        if let Some([vposr, _]) = self.ersy_beam_readback {
-            return vposr;
-        }
-        let mut v = self.agnus_id & 0x7F00;
-        if self.lof {
-            v |= 0x8000;
-        }
-        v | ((self.vpos >> 8) & 0x0001)
+        self.beam_readback(0)[0]
     }
 
     /// Read VHPOSR ($DFF006): vpos low 8 bits + hpos low 8 bits.
     #[must_use]
     pub fn vhposr(&self) -> u16 {
-        if let Some([_, vhposr]) = self.ersy_beam_readback {
-            return vhposr;
-        }
-        ((self.vpos & 0xFF) << 8) | (self.hpos & 0xFF)
+        self.beam_readback(0)[1]
     }
 
     /// Read DMACONR ($DFF002): the stored DMACON enable/control bits
@@ -7008,6 +7098,75 @@ mod tests {
         agnus.write_bplcon0(0x1302);
         agnus.tick_cck();
         assert_eq!((agnus.vposr(), agnus.vhposr()), live_beam);
+    }
+
+    /// Programs in vAmigaTS that poll VHPOSR and WAIT at the start of a line
+    /// (`Registers/BPLPTR/dropcpu64`, `Copper/coprace/coprace1`) match Dirk
+    /// W. Hoffmann's A500 photos only with the line stepping at count 2.
+    #[test]
+    fn vertical_count_steps_two_ccks_after_the_horizontal_wrap() {
+        let mut agnus = Agnus::new_with_region(AgnusRegion::Pal);
+        agnus.vpos = 0x41;
+        for (hpos, line) in [(0, 0x40), (1, 0x40), (2, 0x41), (226, 0x41)] {
+            agnus.hpos = hpos;
+            assert_eq!(agnus.vertical_count().0, line, "count {hpos}");
+            assert_eq!(agnus.vhposr(), (line << 8) | hpos);
+        }
+    }
+
+    #[test]
+    fn beam_readback_one_cck_ahead_crosses_the_wrap_on_the_old_line() {
+        let mut agnus = Agnus::new_with_region(AgnusRegion::Pal);
+        for (vpos, hpos, read) in [
+            (0x40, 225, 0x40E2),
+            (0x40, 226, 0x4000),
+            (0x41, 0, 0x4001),
+            (0x41, 1, 0x4102),
+        ] {
+            (agnus.vpos, agnus.hpos) = (vpos, hpos);
+            assert_eq!(agnus.beam_readback(1)[1], read, "{vpos:#x}:{hpos}");
+        }
+    }
+
+    #[test]
+    fn vertical_count_keeps_the_last_line_and_lof_into_a_new_field() {
+        for (lace, lof_after, last_line, lof_before) in [
+            (false, true, 312, true),
+            (false, false, 311, false),
+            (true, false, 312, true),
+            (true, true, 311, false),
+        ] {
+            let mut agnus = Agnus::new_with_region(AgnusRegion::Pal);
+            agnus.bplcon0 = if lace { bits::BPLCON0_LACE } else { 0 };
+            (agnus.vpos, agnus.hpos, agnus.lof) = (last_line, 226, lof_before);
+            agnus.tick_cck();
+            assert_eq!((agnus.vpos, agnus.lof), (0, lof_after));
+            for _ in 0..2 {
+                assert_eq!(agnus.vertical_count(), (last_line, lof_before));
+                assert_eq!(agnus.vposr() >> 15 != 0, lof_before);
+                agnus.tick_cck();
+            }
+            assert_eq!(agnus.vertical_count(), (0, lof_after));
+        }
+    }
+
+    #[test]
+    fn copper_wrap_cell_follows_the_last_line_length() {
+        let mut pal = Agnus::new_with_region(AgnusRegion::Pal);
+        assert!(!pal.copper_wrap_cell_available(), "Copper DMA is off");
+        pal.dmacon = 0x0280;
+        assert!(pal.copper_wrap_cell_available());
+        pal.hpos = 1;
+        assert!(!pal.copper_wrap_cell_available());
+
+        // An NTSC long line follows a 227-CCK line, and a short line follows
+        // a 228-CCK line, which wraps from an odd count.
+        let mut ntsc = Agnus::new_with_region(AgnusRegion::Ntsc);
+        ntsc.dmacon = 0x0280;
+        ntsc.lol = true;
+        assert!(ntsc.copper_wrap_cell_available());
+        ntsc.lol = false;
+        assert!(!ntsc.copper_wrap_cell_available());
     }
 
     // ---------- region + line-length alternation ----------
