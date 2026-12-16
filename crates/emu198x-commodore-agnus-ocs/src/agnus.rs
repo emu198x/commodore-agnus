@@ -1759,21 +1759,23 @@ impl Agnus {
         self.spr_pt_hi_pending[sprite] = false;
     }
 
-    /// `true` while the blitter's main engine is in nasty mode and may steal
-    /// CPU/free slots.
+    /// `true` while the blitter is in nasty mode and may steal CPU/free slots.
     ///
-    /// The internal result/final-D tail does not itself own a chip-bus cell,
-    /// including Alice's two CCKs before its delayed finish source. A later
-    /// final D still blocks same-CCK CPU chip access through
-    /// [`Agnus::blitter_bus_used_this_cck`].
+    /// That covers the buffered final D write of an area blit, although the
+    /// blitter has already signalled its finish: the write takes the first
+    /// cell DMA leaves free, ahead of a waiting CPU. Dirk W. Hoffmann's A500
+    /// ECS photos of vAmigaTS Agnus/Blitter/irqtim irqtim1, 3, 5, 7, 9, 11,
+    /// 13 and 15 show it. The result stage before the write uses no cell.
     #[must_use]
     pub fn blitter_nasty_active(&self) -> bool {
         const DMACON_BLTEN: u16 = 0x0040;
         const DMACON_BLTPRI: u16 = 0x0400;
 
         self.blitter_busy
-            && !self.blitter_finish_emitted
-            && self.blitter_completion_phase.is_none()
+            && match self.blitter_completion_phase {
+                None => !self.blitter_finish_emitted,
+                Some(phase) => matches!(phase, BlitterCompletionPhase::FinalWrite { .. }),
+            }
             && self.dma_enabled(DMACON_BLTEN)
             && (self.dmacon & DMACON_BLTPRI) != 0
             && self.next_blitter_progress_uses_bus()
@@ -1789,9 +1791,7 @@ impl Agnus {
     /// emit their main-finish source before the final D pipeline drains, and
     /// DMACONR retains BBUSY through that finish CCK. Copper has its own later
     /// observation exposed by [`Agnus::blitter_busy_copper`]. Diagnostics and
-    /// completion admission use internal [`Agnus::blitter_busy`]; nasty
-    /// ownership ends at main finish and later bus transfers are latched from
-    /// their actual use.
+    /// completion admission use internal [`Agnus::blitter_busy`].
     #[must_use]
     pub fn blitter_busy_visible(&self) -> bool {
         self.blitter_observer_busy() || self.blitter_dmacon_busy_hold_ccks != 0
