@@ -1535,7 +1535,8 @@ impl Agnus {
             dma_pipeline: crate::DmaPipeline::default(),
             strobe_ve: false,
             strobe_p_ve: false,
-            strobe_vb: 0,
+            // The beam starts on line 0, inside vertical blank.
+            strobe_vb: 1,
             strobe_vb_end_line: false,
             strobe_blank_start_line: false,
             strobe_programmed_blank: None,
@@ -7147,6 +7148,27 @@ mod tests {
                 agnus.tick_cck();
             }
             assert_eq!(agnus.vertical_count(), (0, lof_after));
+        }
+    }
+
+    #[test]
+    fn power_on_strobes_stay_in_vertical_blank_until_it_ends() {
+        for region in [AgnusRegion::Pal, AgnusRegion::Ntsc] {
+            let mut agnus = Agnus::new_with_region(region);
+            let mut lines = Vec::new();
+            while agnus.vpos < 30 {
+                agnus.begin_dma_cck();
+                if let Some(crate::DmaTransferTarget::Strobe(strobe)) =
+                    agnus.claim_dma_service().map(|transfer| transfer.target)
+                {
+                    lines.push(strobe != crate::DmaStrobe::Horizontal);
+                }
+                agnus.admit_timing_strobe();
+                agnus.tick_cck();
+            }
+            let blank = lines.iter().take_while(|&&blank| blank).count();
+            assert_eq!(blank, if region == AgnusRegion::Pal { 26 } else { 21 });
+            assert!(lines[blank..].iter().all(|&blank| !blank));
         }
     }
 
