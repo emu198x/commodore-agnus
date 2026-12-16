@@ -524,6 +524,45 @@ impl AgnusEcs {
         }
     }
 
+    /// The vertical count and LOF, which step two CCKs after the horizontal
+    /// counter wraps, under fixed or programmed timing.
+    #[must_use]
+    pub fn vertical_count(&self) -> (u16, bool) {
+        self.inner
+            .vertical_count_with_timing(self.short_field_lines())
+    }
+
+    /// VPOSR and VHPOSR as a read `ahead` CCKs (0 or 1) after the current
+    /// count sees them, under fixed or programmed timing.
+    #[must_use]
+    pub fn beam_readback(&self, ahead: u16) -> [u16; 2] {
+        self.inner.beam_readback_with_timing(
+            ahead,
+            self.current_line_ccks(),
+            self.short_field_lines(),
+        )
+    }
+
+    /// Whether this is a free cell the Copper can claim but not use, at the
+    /// wrap of a fixed or programmed line with an odd number of CCKs.
+    #[must_use]
+    pub fn copper_wrap_cell_available(&self) -> bool {
+        self.inner
+            .copper_wrap_cell_available_with_timing(self.current_line_ccks())
+    }
+
+    /// Read VPOSR ($DFF004).
+    #[must_use]
+    pub fn vposr(&self) -> u16 {
+        self.beam_readback(0)[0]
+    }
+
+    /// Read VHPOSR ($DFF006).
+    #[must_use]
+    pub fn vhposr(&self) -> u16 {
+        self.beam_readback(0)[1]
+    }
+
     fn current_field_lines(&self) -> u16 {
         self.short_field_lines()
             + u16::from((self.inner.bplcon0 & BPLCON0_LACE) != 0 && self.inner.lof)
@@ -1554,6 +1593,33 @@ mod tests {
         assert_eq!(agnus.hpos, 0);
         assert_eq!(agnus.vpos, 0);
         assert_eq!(agnus.vbl_count, 1);
+    }
+
+    #[test]
+    fn vertical_count_uses_programmed_totals_at_the_field_wrap() {
+        let mut agnus = AgnusEcs::new();
+        agnus.write_htotal(3);
+        agnus.write_vtotal(1);
+        agnus.write_beamcon0(BEAMCON0_VARBEAMEN | BEAMCON0_PAL);
+        let mut reads = Vec::new();
+        for _ in 0..9 {
+            reads.push((agnus.beam_readback(0)[1], agnus.beam_readback(1)[1]));
+            agnus.tick_cck();
+        }
+        assert_eq!(
+            reads,
+            [
+                (0x0100, 0x0101),
+                (0x0101, 0x0002),
+                (0x0002, 0x0003),
+                (0x0003, 0x0000),
+                (0x0000, 0x0001),
+                (0x0001, 0x0102),
+                (0x0102, 0x0103),
+                (0x0103, 0x0100),
+                (0x0100, 0x0101),
+            ]
+        );
     }
 
     #[test]

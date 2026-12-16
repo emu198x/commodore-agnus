@@ -97,9 +97,9 @@ Dirk Hoffmann's, of real hardware running the vAmigaTS programs.
   end of the line, and the next lines show bitplane data from the left edge.
   This crate stops at the fixed right limit.
   ([emu198x#2490](https://github.com/emu198x/emu198x/issues/2490))
-- **A bitplane run cut by BPLEN can shorten a later line (ECS).** The cut
-  leaves a pending stop that shortens the next display line that uses
-  bitplanes.
+- **Where the display restarts after BPLEN is cleared in a run (ECS).** In one
+  photographed program the lower block starts about a third of the way across
+  the line; this crate does not reproduce that.
   ([emu198x#2657](https://github.com/emu198x/emu198x/issues/2657))
 - **Bitplane DMA switched off and on mid-line.** Hardware scrambles the
   playfield on those lines; this crate leaves it intact.
@@ -129,14 +129,6 @@ Dirk Hoffmann's, of real hardware running the vAmigaTS programs.
 
 These are places where I don't know that the crates are right.
 
-- **Whether a real Enhanced Agnus carries a pending stop from a cut bitplane
-  run into a later run.** The reference corpus I check against does not cover
-  a cut followed by lines with no run.
-  ([emu198x#2657](https://github.com/emu198x/emu198x/issues/2657))
-- **Where Agnus raises VERTB within line 0.** I have not checked it against a
-  source. A handler reads the beam position 6 to 7 colour clocks earlier than
-  on an A500.
-  ([emu198x#2546](https://github.com/emu198x/emu198x/issues/2546))
 - **The timing of DDF register writes.** The tests compare the crate with
   FS-UAE's output. The corpus does not establish that two such writes can
   arrive within one colour clock on every CPU model.
