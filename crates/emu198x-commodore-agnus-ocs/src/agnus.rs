@@ -4200,11 +4200,13 @@ impl Agnus {
         self.dma_pipeline.admit(transfer)
     }
 
+    /// The live refresh pointer, zero until something changes it. A1200
+    /// photographs of vAmigaTS `diwv12` and `diwv13` rule out a pointer that
+    /// starts at all ones: the fetch that shares a refresh slot keeps its own
+    /// address, so the refresh pointer added no bits to it.
     #[must_use]
     pub fn refresh_dma_pointer(&self) -> u32 {
-        self.refresh_pointer
-            .unwrap_or(if self.is_alice() { 0x1ffffe } else { 0 })
-            & self.refresh_dma_mask()
+        self.refresh_pointer.unwrap_or(0) & self.refresh_dma_mask()
     }
 
     /// REFPTR's chip-specific DRAM address wiring. A write one CCK before
@@ -4254,8 +4256,14 @@ impl Agnus {
         }
     }
 
-    /// Fixed DMAL precedes the next PT sample; only sprite reservations
-    /// already carry a pointer that combines with REFPTR.
+    /// Fixed DMAL precedes the next PT sample, so on original Agnus and the
+    /// 8372A only a sprite reservation already carries a pointer that combines
+    /// with REFPTR. On Alice a bitplane's does too.
+    ///
+    /// Two selected pointers OR together, and the result is written back to
+    /// both. A1200 photographs show it in vAmigaTS `diwv14`, where plane 2
+    /// shares the first slot of the line and plane 1 a later one: plane 1 comes
+    /// out with plane 2's address.
     pub fn admit_refresh_dma(&mut self, mut transfer: crate::DmaTransfer) -> bool {
         let register = match transfer.target {
             crate::DmaTransferTarget::Strobe(crate::DmaStrobe::Equalisation) => 0x38,
@@ -4270,25 +4278,31 @@ impl Agnus {
             }
             _ => panic!("non-refresh transfer entered fixed RGA admission"),
         };
-        let sprite = match self.dma_pipeline.address() {
+        let combines_bitplanes = self.is_alice();
+        let shared = match self.dma_pipeline.address() {
             Some(crate::DmaAddressStage::Transfer(crate::DmaTransfer {
                 target: crate::DmaTransferTarget::Display { reservation, .. },
                 ..
             })) => match reservation.channel {
-                crate::DisplayDmaChannel::Sprite { channel, .. } => Some(usize::from(channel)),
+                crate::DisplayDmaChannel::Sprite { channel, .. } => {
+                    Some(&mut self.spr_pt[usize::from(channel)])
+                }
+                crate::DisplayDmaChannel::Bitplane(plane) if combines_bitplanes => {
+                    Some(&mut self.bpl_pt[usize::from(plane)])
+                }
                 crate::DisplayDmaChannel::Bitplane(_)
                 | crate::DisplayDmaChannel::HeldSprite { .. } => None,
             },
             _ => None,
         };
-        if let Some(channel) = sprite {
-            transfer.address |= self.spr_pt[channel];
+        if let Some(pointer) = &shared {
+            transfer.address |= **pointer;
         }
         if !self.dma_pipeline.admit_refresh(transfer, register) {
             return false;
         }
-        if let Some(channel) = sprite {
-            self.spr_pt[channel] = transfer.address;
+        if let Some(pointer) = shared {
+            *pointer = transfer.address;
             self.refresh_pointer = Some(transfer.address);
         }
         true
@@ -4338,9 +4352,15 @@ impl Agnus {
         };
         match reservation.channel {
             crate::DisplayDmaChannel::Bitplane(plane) => {
-                self.bpl_pt[usize::from(plane)] = transfer
-                    .address
-                    .wrapping_add(2 * u32::from(self.bpl_fetch_width()));
+                // Alice's refresh does not count, and a bitplane that shares
+                // its slot does not step either. A1200 photographs of vAmigaTS
+                // `doublematch1` show the next line starting at the same word.
+                let step = if self.is_alice() {
+                    0
+                } else {
+                    2 * u32::from(self.bpl_fetch_width())
+                };
+                self.bpl_pt[usize::from(plane)] = transfer.address.wrapping_add(step);
             }
             crate::DisplayDmaChannel::Sprite { channel, .. } => {
                 // The no-data sprite branch increments the live pointer,

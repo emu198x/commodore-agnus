@@ -102,10 +102,6 @@ Dirk Hoffmann's, of real hardware running the vAmigaTS programs.
   step (2 colour clocks) later than on hardware, and the picture starts a line
   early.
   ([emu198x#2493](https://github.com/emu198x/emu198x/issues/2493))
-- **A late bitplane fetch that lands on a refresh slot (Alice).** The crate
-  gives the plane the refresh address, as an 8372A does. A1200 photographs show
-  that Alice does not.
-  ([emu198x#2799](https://github.com/emu198x/emu198x/issues/2799))
 - **Blitter line mode.** The crate never reads SIGN, ignores BLTADAT and the
   A masks, and does not write ASH back to BLTCON0.
   ([emu198x#2483](https://github.com/emu198x/emu198x/issues/2483))
@@ -139,6 +135,10 @@ These are places where I don't know that the crates are right.
 - **Bitplane DMA switched on or off mid-line on Alice.** The gates are from
   Alice's own schematic, but the delay after a DMACON write comes from photos
   of an A500 with an 8372A. I have no A1200 photo of those programs.
+- **A sprite fetch that shares a refresh slot on Alice.** A bitplane there
+  combines its pointer with refresh's and does not step, as A1200 photos of
+  `diwv12` to `diwv14` and `doublematch1` show. A sprite combines the same way
+  but still steps when its data is lost. I have no A1200 photo of that case.
 - **ECS programmable sync.** The ECS beam and sync windows are a coarse model
   in the emulator's own units, not a full sync and blank generator.
 
