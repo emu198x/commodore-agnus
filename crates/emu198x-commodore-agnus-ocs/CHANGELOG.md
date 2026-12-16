@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.13](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.1.12...emu198x-commodore-agnus-ocs-v0.1.13) - 2026-12-16
+
+### Fixed
+
+- power on inside vertical blank
+- step the line number two colour clocks after the horizontal wrap
+
 ## [0.1.12](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.1.11...emu198x-commodore-agnus-ocs-v0.1.12) - 2026-12-15
 
 ### Fixed
