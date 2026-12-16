@@ -124,6 +124,10 @@ Dirk Hoffmann's, of real hardware running the vAmigaTS programs.
 - **Blitter line mode.** The crate never reads SIGN, ignores BLTADAT and the
   A masks, and does not write ASH back to BLTCON0.
   ([emu198x#2483](https://github.com/emu198x/emu198x/issues/2483))
+- **A line blit's length ignores its width.** On hardware a line with a
+  `BLTSIZE` width of one word finishes sooner than the usual two, and wider
+  ones finish later.
+  ([emu198x#2791](https://github.com/emu198x/emu198x/issues/2791))
 
 ## Uncertainties
 
