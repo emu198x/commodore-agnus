@@ -1,5 +1,6 @@
 //! Positional postcard compatibility with saves made before the B shifter
-//! latch was persisted. Emu198x can carry the latch in its versioned tail.
+//! latch was persisted. That layout also leaves out everything added since,
+//! so Emu198x can carry each addition in its versioned tail.
 
 use std::cell::Cell;
 
@@ -42,6 +43,31 @@ pub(crate) mod b_shift_latch {
             Ok(None)
         } else {
             Option::<(u16, u16)>::deserialize(deserializer)
+        }
+    }
+}
+
+pub(crate) mod sprite_enable_history {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(crate) fn serialize<S: Serializer>(
+        history: &[bool; 2],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if super::BEFORE_B_SHIFT_LATCH.with(std::cell::Cell::get) {
+            serializer.serialize_unit()
+        } else {
+            history.serialize(serializer)
+        }
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<[bool; 2], D::Error> {
+        if super::BEFORE_B_SHIFT_LATCH.with(std::cell::Cell::get) {
+            Ok([false; 2])
+        } else {
+            <[bool; 2]>::deserialize(deserializer)
         }
     }
 }
