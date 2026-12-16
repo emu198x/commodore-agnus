@@ -25,6 +25,11 @@ pub enum DisplayDmaChannel {
         second_word: bool,
         control: bool,
     },
+    /// A sprite's cell, taken before SPREN was cleared. It holds the bus, but
+    /// selects no pointer and no register, so it reads and loads nothing.
+    HeldSprite {
+        channel: u8,
+    },
 }
 
 /// Display identity and sequencer mode at reservation. Actual width/lanes
@@ -53,6 +58,7 @@ impl DisplayDmaReservation {
                     + if control { 0 } else { 4 }
                     + if second_word { 2 } else { 0 }
             }
+            DisplayDmaChannel::HeldSprite { .. } => 0x1fe,
         }
     }
 }
@@ -128,7 +134,8 @@ impl DmaPipeline {
         fn display(request: DisplayDmaReservation) -> Result<(), String> {
             let valid_channel = match request.channel {
                 DisplayDmaChannel::Bitplane(plane) => plane < 8,
-                DisplayDmaChannel::Sprite { channel, .. } => channel < 8,
+                DisplayDmaChannel::Sprite { channel, .. }
+                | DisplayDmaChannel::HeldSprite { channel } => channel < 8,
             };
             if !valid_channel || !matches!(request.width_words, 1 | 2 | 4) {
                 return Err("invalid saved display DMA reservation".into());
@@ -267,7 +274,9 @@ impl DmaPipeline {
                     fixed_register,
                 },
                 address: match reservation.channel {
-                    DisplayDmaChannel::Bitplane(_) => transfer.address,
+                    DisplayDmaChannel::Bitplane(_) | DisplayDmaChannel::HeldSprite { .. } => {
+                        transfer.address
+                    }
                     DisplayDmaChannel::Sprite { .. } => address | transfer.address,
                 },
             },

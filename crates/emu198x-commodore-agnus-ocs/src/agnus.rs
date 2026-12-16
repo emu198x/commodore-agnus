@@ -1348,6 +1348,10 @@ pub struct Agnus {
     /// original use for both master/4 phases of that CCK. Snapshots
     /// serialize this alongside the machine's half-CCK phase.
     sprite_bus_used_this_cck: bool,
+    /// Whether sprite DMA was enabled as each of the last two CCKs ended,
+    /// older first. See [`Self::generate_sprite_dma_request`].
+    #[serde(with = "crate::snapshot_layout::sprite_enable_history")]
+    sprite_enable_history: [bool; 2],
     /// Record that the current CCK's pre-service plan gave the chip bus to a
     /// blitter transfer. Completion can change the live plan before the CPU
     /// polls later in the same CCK, so the actual use must remain latched
@@ -1543,6 +1547,7 @@ impl Agnus {
             strobe_equalisation_disabled: false,
             strobe_fixed_blank_stop: 25,
             sprite_bus_used_this_cck: false,
+            sprite_enable_history: [false; 2],
             blitter_bus_used_this_cck: false,
             blitter_nasty_owned_this_cck: false,
             blitter_cck_bus_state_recorded: false,
@@ -3664,7 +3669,9 @@ impl Agnus {
                 crate::DmaTransferTarget::Display {
                     reservation:
                         crate::DisplayDmaReservation {
-                            channel: crate::DisplayDmaChannel::Sprite { channel, .. },
+                            channel:
+                                crate::DisplayDmaChannel::Sprite { channel, .. }
+                                | crate::DisplayDmaChannel::HeldSprite { channel },
                             ..
                         },
                     ..
@@ -4047,8 +4054,22 @@ impl Agnus {
     /// Sprite DMAL requests cross the same display reservation stage as BPL.
     #[doc(hidden)]
     pub fn generate_sprite_dma_request(&mut self, timing: SpriteDmaVerticalTiming) {
+        // The cell and its destination register follow SPREN as it stood two
+        // CCKs before the request; the pointer follows it one CCK later. A
+        // write between the two splits the fetch. Switched on, the pointer
+        // steps past a word that is never read, and the cell stays free.
+        // Switched off, the cell is taken but addresses nothing.
+        //
+        // One gate feeds each sprite's pointer select, destination register
+        // and bus-request lines (Agnus MOS Logic, Amiga Corporation, 1983,
+        // sheet 7, sprite DMA control). The sheet does not show when each is
+        // sampled. That comes from the A500 OCS and ECS photos published with
+        // Dirk W. Hoffmann's vAmigaTS, Agnus/Registers/DMACON sprenacop1-3,
+        // sprdiscop1-3, sprenacpu1-3 and sprdiscpu1-3.
+        let [selects_cell, selects_pointer] = self.sprite_enable_history;
+        self.sprite_enable_history = [selects_pointer, self.dma_enabled(bits::DMACON_SPREN)];
         let h = self.hpos;
-        if !self.dma_enabled(0x0020) || !(23..=53).contains(&h) || h & 1 == 0 {
+        if !(selects_cell || selects_pointer) || !(23..=53).contains(&h) || h & 1 == 0 {
             return;
         }
         let channel = ((h - 23) / 4) as usize;
@@ -4057,12 +4078,24 @@ impl Agnus {
         {
             return;
         }
-        let request = crate::DisplayDmaReservation {
-            channel: crate::DisplayDmaChannel::Sprite {
+        if !selects_cell {
+            self.spr_pt[channel] =
+                self.spr_pt[channel].wrapping_add(2 * u32::from(self.spr_fetch_width()));
+            return;
+        }
+        let identity = if selects_pointer {
+            crate::DisplayDmaChannel::Sprite {
                 channel: channel as u8,
                 second_word: ((h - 23) / 2) & 1 != 0,
                 control: self.sprite_control_fetch_due_with_vertical_timing(channel, timing),
-            },
+            }
+        } else {
+            crate::DisplayDmaChannel::HeldSprite {
+                channel: channel as u8,
+            }
+        };
+        let request = crate::DisplayDmaReservation {
+            channel: identity,
             width_words: self.spr_fetch_width(),
             fmode: self.fmode,
             add_modulo: false,
@@ -4136,6 +4169,10 @@ impl Agnus {
             crate::DisplayDmaChannel::Sprite { channel, .. } => {
                 self.dma_pipeline
                     .address_display(self.spr_pt[usize::from(channel)], 0);
+                return;
+            }
+            crate::DisplayDmaChannel::HeldSprite { .. } => {
+                self.dma_pipeline.address_display(0, 0);
                 return;
             }
         };
@@ -4233,37 +4270,25 @@ impl Agnus {
             }
             _ => panic!("non-refresh transfer entered fixed RGA admission"),
         };
-        let display = match self.dma_pipeline.address() {
+        let sprite = match self.dma_pipeline.address() {
             Some(crate::DmaAddressStage::Transfer(crate::DmaTransfer {
                 target: crate::DmaTransferTarget::Display { reservation, .. },
                 ..
             })) => match reservation.channel {
-                crate::DisplayDmaChannel::Sprite { .. } => Some(reservation.channel),
-                crate::DisplayDmaChannel::Bitplane(_) => None,
+                crate::DisplayDmaChannel::Sprite { channel, .. } => Some(usize::from(channel)),
+                crate::DisplayDmaChannel::Bitplane(_)
+                | crate::DisplayDmaChannel::HeldSprite { .. } => None,
             },
             _ => None,
         };
-        if let Some(channel) = display {
-            let pointer = match channel {
-                crate::DisplayDmaChannel::Bitplane(plane) => self.bpl_pt[usize::from(plane)],
-                crate::DisplayDmaChannel::Sprite { channel, .. } => {
-                    self.spr_pt[usize::from(channel)]
-                }
-            };
-            transfer.address |= pointer;
+        if let Some(channel) = sprite {
+            transfer.address |= self.spr_pt[channel];
         }
         if !self.dma_pipeline.admit_refresh(transfer, register) {
             return false;
         }
-        if let Some(channel) = display {
-            match channel {
-                crate::DisplayDmaChannel::Bitplane(plane) => {
-                    self.bpl_pt[usize::from(plane)] = transfer.address
-                }
-                crate::DisplayDmaChannel::Sprite { channel, .. } => {
-                    self.spr_pt[usize::from(channel)] = transfer.address
-                }
-            }
+        if let Some(channel) = sprite {
+            self.spr_pt[channel] = transfer.address;
             self.refresh_pointer = Some(transfer.address);
         }
         true
@@ -4275,10 +4300,11 @@ impl Agnus {
         let crate::DmaTransferTarget::DisplayRefresh { reservation, .. } = transfer.target else {
             panic!("non-combined request reached combined refresh service");
         };
-        if matches!(reservation.channel, crate::DisplayDmaChannel::Bitplane(_)) {
+        let crate::DisplayDmaChannel::Sprite { channel, .. } = reservation.channel else {
             self.service_refresh_dma();
             return;
-        }
+        };
+        let channel = usize::from(channel);
         let increment = if self.is_alice() {
             0
         } else if self.agnus_id >= 0x2000 {
@@ -4286,17 +4312,8 @@ impl Agnus {
         } else {
             2
         };
-        let pointer = match reservation.channel {
-            crate::DisplayDmaChannel::Bitplane(plane) => self.bpl_pt[usize::from(plane)],
-            crate::DisplayDmaChannel::Sprite { channel, .. } => self.spr_pt[usize::from(channel)],
-        };
-        let pointer = pointer.wrapping_add(increment) & self.refresh_dma_mask();
-        match reservation.channel {
-            crate::DisplayDmaChannel::Bitplane(plane) => self.bpl_pt[usize::from(plane)] = pointer,
-            crate::DisplayDmaChannel::Sprite { channel, .. } => {
-                self.spr_pt[usize::from(channel)] = pointer
-            }
-        }
+        let pointer = self.spr_pt[channel].wrapping_add(increment) & self.refresh_dma_mask();
+        self.spr_pt[channel] = pointer;
         self.refresh_pointer = Some(pointer);
     }
 
@@ -4332,7 +4349,28 @@ impl Agnus {
                     .wrapping_add(2 * u32::from(self.spr_fetch_width()));
                 self.spr_pt[usize::from(channel)] = pointer;
             }
+            crate::DisplayDmaChannel::HeldSprite { .. } => {}
         }
+    }
+
+    /// Service a [`crate::DisplayDmaChannel::HeldSprite`] cell: the bus is
+    /// taken, and nothing is read, loaded or advanced.
+    pub fn service_held_sprite_dma(&mut self) {
+        self.sprite_bus_used_this_cck = true;
+    }
+
+    /// Whether sprite DMA was enabled as each of the last two CCKs ended,
+    /// older first.
+    #[must_use]
+    pub const fn sprite_enable_history(&self) -> [bool; 2] {
+        self.sprite_enable_history
+    }
+
+    /// Restore the history [`Self::sprite_enable_history`] returned. A save
+    /// made without it takes the current setting, which is right unless
+    /// DMACON changed in those two CCKs.
+    pub fn restore_sprite_enable_history(&mut self, history: Option<[bool; 2]>) {
+        self.sprite_enable_history = history.unwrap_or([self.dma_enabled(bits::DMACON_SPREN); 2]);
     }
 
     /// Claim the current memory action exactly once; retain its service
@@ -7770,6 +7808,87 @@ mod tests {
             !agnus.sprite_dma_on(0),
             "VSTOP clears latent active state without SPREN"
         );
+    }
+
+    /// Run sprite 0's two request cells ($17 and $19) with one DMACON write
+    /// served at `write_hpos`. Returns how far the pointer moved and what
+    /// each of its two service cells ($19 and $1B) carried.
+    fn sprite_fetch_around_dmacon_write(
+        write_hpos: u16,
+        enable: bool,
+    ) -> (u32, [Option<crate::DisplayDmaChannel>; 2]) {
+        let mut agnus = Agnus::new();
+        agnus.dmacon = DMACON_DMAEN | if enable { 0 } else { bits::DMACON_SPREN };
+        agnus.sprite_enable_history = [!enable; 2];
+        agnus.vpos = 40;
+        agnus.hpos = 0x12;
+        agnus.spr_vstart[0] = 40;
+        agnus.spr_vstop[0] = 60;
+        agnus.spr_dma_on[0] = true;
+        agnus.spr_pt[0] = 0x1000;
+        let mut served = [None; 2];
+        while agnus.hpos < 0x1B {
+            agnus.tick_cck();
+            if let Some(reservation) = agnus.begin_dma_cck() {
+                agnus.sample_bitplane_dma_address(reservation);
+            }
+            if let Some(transfer) = agnus.claim_dma_service()
+                && let crate::DmaTransferTarget::Display { reservation, .. } = transfer.target
+            {
+                let cell = usize::from((agnus.hpos - 0x19) / 2);
+                served[cell] = Some(reservation.channel);
+                match reservation.channel {
+                    crate::DisplayDmaChannel::HeldSprite { .. } => agnus.service_held_sprite_dma(),
+                    _ => {
+                        agnus.service_retained_sprite_dma(transfer, 1, |_| 0);
+                    }
+                }
+                assert!(agnus.sprite_bus_used_this_cck());
+            }
+            if agnus.hpos == write_hpos {
+                let set = if enable { bits::DMACON_SETCLR } else { 0 };
+                agnus.write_dmacon(set | bits::DMACON_SPREN);
+            }
+            agnus.generate_display_dma();
+        }
+        (agnus.spr_pt[0] - 0x1000, served)
+    }
+
+    /// Dirk W. Hoffmann's A500 OCS and ECS photos of vAmigaTS
+    /// Agnus/Registers/DMACON sprenacop1-3, sprdiscop1-3, sprenacpu1-3 and
+    /// sprdiscpu1-3. In sprenacop1 the lost word is a control word, so the
+    /// first sprite is never disarmed and repeats to the end of the display.
+    #[test]
+    fn a_spren_write_one_cck_before_a_sprite_request_splits_the_fetch() {
+        let word = |second_word| {
+            Some(crate::DisplayDmaChannel::Sprite {
+                channel: 0,
+                second_word,
+                control: false,
+            })
+        };
+        let (first, second) = (word(false), word(true));
+        let held = Some(crate::DisplayDmaChannel::HeldSprite { channel: 0 });
+        for (enable, write_hpos, expected) in [
+            (true, 0x15, (4, [first, second])),
+            // The pointer steps past the first word, and its cell stays free.
+            (true, 0x16, (4, [None, second])),
+            (true, 0x17, (2, [None, second])),
+            (true, 0x18, (2, [None, None])),
+            (true, 0x19, (0, [None, None])),
+            (false, 0x15, (0, [None, None])),
+            // The first cell is taken, and the pointer stays put.
+            (false, 0x16, (0, [held, None])),
+            (false, 0x17, (2, [first, None])),
+            (false, 0x18, (2, [first, held])),
+            (false, 0x19, (4, [first, second])),
+        ] {
+            assert_eq!(
+                sprite_fetch_around_dmacon_write(write_hpos, enable),
+                expected,
+                "SPREN = {enable} at ${write_hpos:02X}"
+            );
+        }
     }
 
     #[test]
