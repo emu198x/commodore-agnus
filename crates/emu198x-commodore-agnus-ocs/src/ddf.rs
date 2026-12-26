@@ -135,6 +135,44 @@ impl DisplayDmaSequencer {
         Ok(())
     }
 
+    /// Whether [`Self::tick`] would request nothing and change nothing here.
+    ///
+    /// With no fetch run going, the sequencer acts only at the few positions
+    /// its comparators watch, or while a gate is still on its way through.
+    /// The fetch cadence and plane count do not matter until a run starts.
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub(crate) fn rests(
+        &self,
+        hpos: u16,
+        start: u16,
+        stop: u16,
+        enhanced: bool,
+        dma: bool,
+        vertical: bool,
+        hard_limit_disabled: bool,
+    ) -> bool {
+        if self.run != 0 || hpos == start || hpos == 0x18 {
+            return false;
+        }
+        if !enhanced {
+            return true;
+        }
+        let gates = GateDelay {
+            dma: DMA_MASK * u8::from(dma),
+            vertical: VERTICAL_MASK * u8::from(vertical),
+            run: false,
+        };
+        let enable = self.soft_enable > 0 && !self.hard_closed && dma && vertical;
+        hpos != stop
+            && hpos != 0xd7
+            && self.delay == gates
+            && self.cycle == 0
+            && self.soft_enable >= 0
+            && self.previous_enable == enable
+            && !(self.hard_closed && hard_limit_disabled)
+    }
+
     /// Generate this CCK's reservation, then clock its comparator transitions.
     /// No RAM access, bus arbitration, additional clock or beam update occurs.
     pub fn tick(&mut self, input: DisplayDmaInputs) -> Option<DisplayDmaReservation> {
@@ -326,6 +364,70 @@ impl DisplayDmaSequencer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resting_sequencer_does_nothing() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut random = move |below: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u32 % below
+        };
+        for (enhanced, alice) in [(false, false), (true, false), (true, true)] {
+            let mut sequencer = DisplayDmaSequencer::default();
+            let (mut dma, mut vertical, mut hard_limit_disabled) = (true, true, false);
+            let (mut start, mut stop) = (0x38, 0xd0);
+            let (mut resting, mut requested) = (0, 0);
+            for clock in 0..2_000_000_u32 {
+                if random(300) == 0 {
+                    match random(5) {
+                        0 => dma = random(4) != 0,
+                        1 => vertical = random(3) != 0,
+                        2 => hard_limit_disabled = random(4) == 0,
+                        3 => start = random(0xe4) as u16,
+                        _ => stop = random(0xe4) as u16,
+                    }
+                }
+                let hpos = (clock % 227) as u16;
+                let rests = sequencer.rests(
+                    hpos,
+                    start,
+                    stop,
+                    enhanced,
+                    dma,
+                    vertical,
+                    hard_limit_disabled,
+                );
+                let before = sequencer;
+                let request = sequencer.tick(DisplayDmaInputs {
+                    hpos,
+                    clock: hpos != 226,
+                    enhanced,
+                    alice,
+                    dma,
+                    vertical,
+                    hard_limit_disabled,
+                    start,
+                    stop,
+                    fetch_unit: 8,
+                    fetch_start: 8,
+                    max_planes: 8,
+                    planes: 5,
+                    width_words: 1,
+                    fmode: 0,
+                });
+                requested += u32::from(request.is_some());
+                if rests {
+                    resting += 1;
+                    assert!(request.is_none(), "requested at h={hpos:#x}");
+                    assert_eq!(before, sequencer, "changed at h={hpos:#x}");
+                }
+            }
+            assert!(resting > 400_000, "{resting}");
+            assert!(requested > 100_000, "{requested}");
+        }
+    }
 
     fn last_plane_one_request(
         enhanced: bool,

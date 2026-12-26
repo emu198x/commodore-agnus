@@ -458,7 +458,12 @@ impl AgnusEcs {
             self.varcsyen_enabled() || self.blanken_enabled(),
             if self.pal_enabled() { 25 } else { 20 },
         );
-        let sprite_timing = self.sprite_dma_vertical_timing();
+        // Only a new line uses the sprites' timing.
+        let sprite_timing = if self.inner.hpos + 1 >= line_ccks {
+            self.sprite_dma_vertical_timing()
+        } else {
+            SpriteDmaVerticalTiming::fixed(0)
+        };
         let fixed_ddf_right_stop_enabled = !self.horizontal_hard_ddf_limit_disabled();
         self.inner.tick_cck_with_variant_timing(
             line_ccks,
@@ -577,7 +582,12 @@ impl AgnusEcs {
         let vertical = self.bitplane_dma_vertical_active();
         let hard_disabled = self.horizontal_hard_ddf_limit_disabled();
         let line_ccks = self.current_line_ccks();
-        let sprite_timing = self.sprite_dma_vertical_timing();
+        // Sprites request only in these cells, so only they use the timing.
+        let sprite_timing = if (23..=53).contains(&self.inner.hpos) {
+            self.sprite_dma_vertical_timing()
+        } else {
+            SpriteDmaVerticalTiming::fixed(0)
+        };
         self.inner
             .generate_display_dma_request(vertical, hard_disabled, line_ccks);
         self.inner.generate_sprite_dma_request(sprite_timing);
@@ -643,9 +653,16 @@ impl AgnusEcs {
         &self,
         disk_dma_slot_request_mask: u8,
     ) -> CckBusPlan {
+        // Once the DMA stages have started, the outgoing request alone decides
+        // the owner and nothing asks for the sprites' timing.
+        let sprite_timing = if self.inner.dma_pipeline().stages_started() {
+            SpriteDmaVerticalTiming::fixed(0)
+        } else {
+            self.sprite_dma_vertical_timing()
+        };
         self.inner.cck_bus_plan_with_vertical_timing(
             self.bitplane_dma_vertical_active(),
-            self.sprite_dma_vertical_timing(),
+            sprite_timing,
             disk_dma_slot_request_mask,
         )
     }
