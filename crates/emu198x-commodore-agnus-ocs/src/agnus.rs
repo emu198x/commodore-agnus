@@ -4003,6 +4003,18 @@ impl Agnus {
         hard_limit_disabled: bool,
         line_ccks: u16,
     ) {
+        if self.display_dma_sequencer.rests(
+            self.hpos,
+            self.effective_ddfstrt(),
+            self.effective_ddfstop(),
+            self.agnus_id >= 0x2000,
+            self.dma_enabled(0x0100),
+            vertical,
+            hard_limit_disabled,
+        ) {
+            self.retire_ddf_write();
+            return;
+        }
         let width_words = self.bpl_dma_cadence_width();
         let con0 = self.dma_bplcon0_for_resolution();
         let (fetch_unit, fetch_start) =
