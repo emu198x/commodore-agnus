@@ -1442,6 +1442,10 @@ pub struct Agnus {
     b_shift_latch: Option<(u16, u16)>,
 }
 
+/// BLTCON1 bit 6 in line mode: the error term is negative, so the next step
+/// moves along the major axis alone.
+const BLTCON1_SIGN: u16 = 0x0040;
+
 fn blitter_shift_word(raw: u16, previous: u16, shift: u16, desc: bool) -> u16 {
     if desc {
         (((u32::from(raw) << 16) | u32::from(previous)) >> (16 - shift)) as u16
@@ -2314,8 +2318,10 @@ impl Agnus {
                         || (!line.use_b && line.phase == BlitterLinePhase::D)
                     {
                         let c_val = line.last_c_word;
-                        let pixel_mask: u16 = 0x8000 >> line.pixel_bit;
-                        let a_val = pixel_mask;
+                        // Software normally sets up one bit here: $8000 in
+                        // BLTADAT under a full BLTAFWM. The last-word mask
+                        // plays no part.
+                        let a_val = (self.blt_adat & self.blt_afwm) >> line.pixel_bit;
                         let b_val = if line.texture & (1 << line.texture_bit) != 0 {
                             0xFFFF
                         } else {
@@ -2366,7 +2372,8 @@ impl Agnus {
                             }
                         };
 
-                        let moved_y = if line.error >= 0 {
+                        let negative = self.bltcon1 & BLTCON1_SIGN != 0;
+                        let moved_y = if !negative {
                             if line.major_is_y {
                                 step_y(&mut line);
                                 step_x(&mut line);
@@ -2374,7 +2381,6 @@ impl Agnus {
                                 step_x(&mut line);
                                 step_y(&mut line);
                             }
-                            line.error = line.error.wrapping_add(line.error_sub);
                             true
                         } else {
                             if line.major_is_y {
@@ -2382,9 +2388,24 @@ impl Agnus {
                             } else {
                                 step_x(&mut line);
                             }
-                            line.error = line.error.wrapping_add(line.error_add);
                             line.major_is_y
                         };
+
+                        // The error term lives in BLTAPT, so it only moves
+                        // while channel A is on. SIGN follows it either way.
+                        if self.bltcon0 & 0x0800 != 0 {
+                            let step = if negative {
+                                line.error_add
+                            } else {
+                                line.error_sub
+                            };
+                            self.blt_apt = self.blt_apt.wrapping_add_signed(i32::from(step));
+                        }
+                        line.error = self.blt_apt as i16;
+                        self.bltcon1 &= !BLTCON1_SIGN;
+                        if line.error < 0 {
+                            self.bltcon1 |= BLTCON1_SIGN;
+                        }
 
                         if line.sing {
                             // ONEDOT permits the first D transfer in each
@@ -2406,11 +2427,11 @@ impl Agnus {
                     line.have_c_word = false;
                     line.steps_remaining = line.steps_remaining.saturating_sub(1);
                     if line.steps_remaining == 0 {
-                        self.blt_apt = line.error as u16 as u32;
                         self.blt_bpt = line.bpt;
                         self.blt_cpt = line.cpt;
                         self.blt_dpt = line.dpt;
                         self.blt_bdat = line.texture;
+                        self.bltcon0 = (self.bltcon0 & 0x0FFF) | (line.pixel_bit << 12);
                         self.bltcon1 =
                             (self.bltcon1 & 0x0FFF) | (u16::from(line.texture_bit) << 12);
                         self.blitter_line_runtime = None;

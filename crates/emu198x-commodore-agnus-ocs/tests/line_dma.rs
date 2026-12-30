@@ -20,7 +20,8 @@ impl BlitterBus for Bus {
 fn line(use_b: bool, use_c: bool, steps: u16) -> Agnus {
     let mut chip = Agnus::new();
     chip.bltcon0 = 0x08CA | if use_b { 0x0400 } else { 0 } | if use_c { 0x0200 } else { 0 };
-    chip.bltcon1 = 0x19; // X-major, positive X, unchanged negative error
+    chip.bltcon1 = 0x59; // X-major, positive X, unchanged negative error
+    chip.blt_adat = 0x8000;
     chip.blt_apt = 0xFFFF;
     chip.blt_afwm = 0xFFFF;
     chip.blt_bdat = 0;
