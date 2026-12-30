@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.5](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.2.4...emu198x-commodore-agnus-ocs-v0.2.5) - 2026-12-30
+
+### Fixed
+
+- draw blitter lines from SIGN, the A data and its mask
+
 ## [0.2.4](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.2.3...emu198x-commodore-agnus-ocs-v0.2.4) - 2026-12-26
 
 ### Performance
