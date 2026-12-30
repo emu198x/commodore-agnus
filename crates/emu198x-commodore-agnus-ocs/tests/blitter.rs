@@ -338,6 +338,8 @@ fn line_mode_draws_a_horizontal_line_as_pixels_into_d() {
     agnus.bltcon0 = 0x0B00 | 0xCA; // USEA+C+D, minterm $CA: standard line LF
     agnus.bltcon1 = 0x0001; // LINE mode
     agnus.blt_apt = 0; // Bresenham error
+    agnus.blt_adat = 0x8000;
+    agnus.blt_afwm = 0xFFFF;
     agnus.blt_bdat = 0xFFFF; // texture: solid
     agnus.blt_cpt = 0x2000;
     agnus.blt_dpt = 0x2000;
@@ -357,11 +359,13 @@ fn line_mode_draws_a_horizontal_line_as_pixels_into_d() {
 }
 
 fn program_x_major_line(agnus: &mut Agnus, steps: u16, one_dot: bool, texture: u16) {
-    // Octant 0 is X-major, +X/+Y in the current line decode. A negative,
-    // unchanged error keeps every step on the same horizontal row.
+    // Octant 0 is X-major, +X/+Y in the current line decode. SIGN and a
+    // negative, unchanged error keep every step on the same horizontal row.
     agnus.bltcon0 = 0x0B00 | 0xCA; // USEA+C+D, standard line minterm
-    agnus.bltcon1 = 0x0019 | if one_dot { 0x0002 } else { 0 };
+    agnus.bltcon1 = 0x0059 | if one_dot { 0x0002 } else { 0 };
     agnus.blt_apt = 0x0000_FFFF; // signed error = -1
+    agnus.blt_adat = 0x8000;
+    agnus.blt_afwm = 0xFFFF;
     agnus.blt_bdat = texture;
     agnus.blt_cpt = 0x2000;
     agnus.blt_dpt = 0x2000;
@@ -428,8 +432,10 @@ fn line_mode_onedot_rearms_after_each_vertical_step() {
     let mut agnus = Agnus::new();
     let ram = TestRam::new();
     agnus.bltcon0 = 0x0B00 | 0xCA; // USEA+C+D, standard line minterm
-    agnus.bltcon1 = 0x0007; // LINE | ONEDOT, Y-major +X/+Y octant
+    agnus.bltcon1 = 0x0047; // LINE | SIGN | ONEDOT, Y-major +X/+Y octant
     agnus.blt_apt = 0x0000_FFFF;
+    agnus.blt_adat = 0x8000;
+    agnus.blt_afwm = 0xFFFF;
     agnus.blt_bdat = 0xFFFF;
     agnus.blt_cpt = 0x2000;
     agnus.blt_dpt = 0x2000;
@@ -1063,6 +1069,8 @@ fn line_mode_finishes_with_its_final_d_write() {
     agnus.bltcon0 = 0x0B00 | 0xCA; // USEA+C+D, standard line minterm
     agnus.bltcon1 = 0x0001; // LINE
     agnus.blt_apt = 0;
+    agnus.blt_adat = 0x8000;
+    agnus.blt_afwm = 0xFFFF;
     agnus.blt_bdat = 0xFFFF;
     agnus.blt_cpt = 0x2000;
     agnus.blt_dpt = 0x2000;
@@ -1242,5 +1250,78 @@ fn modulo_low_bit_is_ignored_on_every_channel() {
                 even | 1
             );
         }
+    }
+}
+
+/// Octant 0 from pixel 0 of $2000, one row down the screen per -2 of the
+/// test's modulo.
+fn program_line(agnus: &mut Agnus, error: i16, sign: bool, steps: u16) {
+    program_x_major_line(agnus, steps, false, 0xFFFF);
+    agnus.bltcon1 = 0x0019 | if sign { 0x0040 } else { 0 };
+    agnus.blt_apt = u32::from(error as u16);
+    agnus.blt_cmod = -0x40;
+}
+
+#[test]
+fn the_first_line_step_follows_sign_not_the_error_term() {
+    // The same error term, with SIGN set and clear.
+    for (sign, second_pixel) in [(true, 0x2000), (false, 0x2040)] {
+        let mut agnus = Agnus::new();
+        let ram = TestRam::new();
+        program_line(&mut agnus, -8, sign, 2);
+        agnus.start_blit();
+        run_blit(&mut agnus, &ram);
+        assert_eq!(ram.peek(second_pixel) & 0x4000, 0x4000, "SIGN {sign}");
+        assert_eq!(
+            agnus.bltcon1 & 0x0040,
+            0x0040,
+            "SIGN is the sign of the error"
+        );
+    }
+}
+
+#[test]
+fn a_line_leaves_its_last_shift_in_bltcon0() {
+    let mut agnus = Agnus::new();
+    let ram = TestRam::new();
+    program_line(&mut agnus, -8, true, 5);
+    agnus.bltcon0 |= 0xE000;
+    agnus.start_blit();
+    run_blit(&mut agnus, &ram);
+    assert_eq!(agnus.bltcon0, 0x3BCA, "14 and five steps, round 16");
+}
+
+#[test]
+fn a_line_plots_bltadat_under_the_first_word_mask() {
+    for (adat, afwm, alwm, drawn) in [
+        (0x8800, 0xFFFF, 0xFFFF, 0x8800),
+        (0x8800, 0x0FFF, 0xFFFF, 0x0800),
+        (0x8800, 0xFFFF, 0x0000, 0x8800),
+        (0x8001, 0xFFFF, 0xFFFF, 0x8001),
+        (0x0000, 0xFFFF, 0xFFFF, 0x0000),
+    ] {
+        let mut agnus = Agnus::new();
+        let ram = TestRam::new();
+        program_line(&mut agnus, -8, true, 1);
+        agnus.blt_adat = adat;
+        agnus.blt_afwm = afwm;
+        agnus.blt_alwm = alwm;
+        agnus.start_blit();
+        run_blit(&mut agnus, &ram);
+        assert_eq!(ram.peek(0x2000), drawn, "{adat:04X} {afwm:04X} {alwm:04X}");
+    }
+}
+
+#[test]
+fn the_error_term_only_moves_while_channel_a_is_on() {
+    for (usea, error, sign) in [(0x0800, 0x0001_0004, 0), (0, 0x0000_FFF8, 0x0040)] {
+        let mut agnus = Agnus::new();
+        let ram = TestRam::new();
+        program_line(&mut agnus, -8, true, 1);
+        agnus.blt_bmod = 12;
+        agnus.bltcon0 = 0x0300 | usea | 0xCA;
+        agnus.start_blit();
+        run_blit(&mut agnus, &ram);
+        assert_eq!((agnus.blt_apt, agnus.bltcon1 & 0x0040), (error, sign));
     }
 }
