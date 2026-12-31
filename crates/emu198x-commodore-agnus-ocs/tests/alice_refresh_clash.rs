@@ -92,15 +92,29 @@ fn alice_bitplane_does_not_step_past_a_full_refresh_pointer() {
     assert_eq!(agnus.bpl_pt[0], 0x1f_fffe);
 }
 
-/// The A500 photographs of the same programs show noise: the plane takes the
+/// The A500 ECS photograph of `diwv13` shows noise: the plane takes the
 /// refresh address and steps on from it.
 #[test]
-fn earlier_agnus_bitplane_takes_the_refresh_address() {
-    for id in [ORIGINAL, ECS_8372A] {
-        let mut agnus = agnus(id);
-        let refresh = agnus.refresh_dma_pointer();
-        assert_eq!(clash(&mut agnus, 0, LINE_START), refresh);
-        assert_eq!(agnus.bpl_pt[0], refresh + 2);
-        assert_eq!(agnus.bpl_pt[1], PLANE_2);
-    }
+fn ecs_8372a_bitplane_takes_the_refresh_address() {
+    let mut agnus = agnus(ECS_8372A);
+    let refresh = agnus.refresh_dma_pointer();
+    assert_eq!(clash(&mut agnus, 0, LINE_START), refresh);
+    assert_eq!(agnus.bpl_pt[0], refresh + 2);
+    assert_eq!(agnus.bpl_pt[1], PLANE_2);
+}
+
+/// `hwstop1`, `hwstop2` and `hwstop7`, A500 OCS photographs: with DDFSTRT and
+/// DDFSTOP both $00 in hires, plane 1 shares a refresh slot and still shows its
+/// own data, so the refresh pointer cannot have replaced its address.
+#[test]
+fn original_agnus_bitplane_ors_its_address_with_refresh() {
+    let mut agnus = agnus(ORIGINAL);
+    agnus.write_refptr(0x1000);
+    assert_eq!(
+        clash(&mut agnus, 0, DmaTransferTarget::Refresh),
+        PLANE_1 | 0x1000
+    );
+    assert_eq!(agnus.bpl_pt[0], (PLANE_1 | 0x1000) + 2);
+    assert_eq!(agnus.refresh_dma_pointer(), (PLANE_1 | 0x1000) + 2);
+    assert_eq!(agnus.bpl_pt[1], PLANE_2);
 }
