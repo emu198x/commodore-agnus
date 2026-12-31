@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.2.5...emu198x-commodore-agnus-ocs-v0.2.6) - 2026-12-31
+
+### Fixed
+
+- keep an original Agnus bitplane near its data when it shares a refresh slot
+
 ## [0.2.5](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.2.4...emu198x-commodore-agnus-ocs-v0.2.5) - 2026-12-30
 
 ### Fixed
