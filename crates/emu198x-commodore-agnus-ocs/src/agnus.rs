@@ -4289,14 +4289,17 @@ impl Agnus {
         }
     }
 
-    /// Fixed DMAL precedes the next PT sample, so on original Agnus and the
-    /// 8372A only a sprite reservation already carries a pointer that combines
-    /// with REFPTR. On Alice a bitplane's does too.
+    /// Fixed DMAL precedes the next PT sample, so on the 8372A only a sprite
+    /// reservation already carries a pointer that combines with REFPTR. On
+    /// original Agnus and Alice a bitplane's does too.
     ///
     /// Two selected pointers OR together, and the result is written back to
     /// both. A1200 photographs show it in vAmigaTS `diwv14`, where plane 2
     /// shares the first slot of the line and plane 1 a later one: plane 1 comes
-    /// out with plane 2's address.
+    /// out with plane 2's address. The A500 OCS photographs of `hwstop1`,
+    /// `hwstop2` and `hwstop7` show it on original Agnus: the plane keeps to
+    /// its own data after the shared slot, and a line that has been carried
+    /// past the end of chip RAM shows the exception vectors.
     pub fn admit_refresh_dma(&mut self, mut transfer: crate::DmaTransfer) -> bool {
         let register = match transfer.target {
             crate::DmaTransferTarget::Strobe(crate::DmaStrobe::Equalisation) => 0x38,
@@ -4311,7 +4314,7 @@ impl Agnus {
             }
             _ => panic!("non-refresh transfer entered fixed RGA admission"),
         };
-        let combines_bitplanes = self.is_alice();
+        let combines_bitplanes = self.is_alice() || self.agnus_id < 0x2000;
         let shared = match self.dma_pipeline.address() {
             Some(crate::DmaAddressStage::Transfer(crate::DmaTransfer {
                 target: crate::DmaTransferTarget::Display { reservation, .. },
