@@ -663,13 +663,15 @@ impl BlitterWordState {
         }
     }
 
-    fn new_line(use_b: bool, use_c: bool) -> Self {
+    /// A line step. A one-word step writes D but never reads C.
+    fn new_line(use_b: bool, use_c: bool, width_words: u32) -> Self {
+        let need_c = use_c && width_words != 1;
         Self {
             need_a: false,
             need_b: use_b,
-            need_c: use_c,
+            need_c,
             need_d: use_c,
-            reads_done: !use_b && !use_c,
+            reads_done: !use_b && !need_c,
             internal_only: false,
             internal_done: false,
         }
@@ -691,6 +693,10 @@ enum BlitterLinePhase {
     Result,
     Reserved,
     D,
+    /// Free cycle that opens a word between the first and the last.
+    MiddleA,
+    /// That word's B fetch, which rereads the first word's address.
+    MiddleB,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -727,6 +733,89 @@ struct BlitterLineRuntime {
     y_neg: bool,
     last_c_word: u16,
     have_c_word: bool,
+}
+
+impl BlitterLineRuntime {
+    /// Colour clocks one word takes: an A cycle, B's if it is on, and the
+    /// one C and D share.
+    fn ccks_per_word(&self) -> u32 {
+        2 + u32::from(self.use_b)
+    }
+
+    /// Stage that opens a step. Its last word starts with the result stage,
+    /// so a one-word step has nothing before that.
+    fn first_phase(width_words: u32) -> BlitterLinePhase {
+        if width_words == 1 {
+            BlitterLinePhase::Result
+        } else {
+            BlitterLinePhase::A
+        }
+    }
+
+    /// The D word for `a`, the held C word and the current texture bit.
+    fn result(&self, a: u16) -> u16 {
+        let b = if self.texture & (1 << self.texture_bit) != 0 {
+            0xFFFF
+        } else {
+            0x0000
+        };
+        let mut result: u16 = 0;
+        for bit in 0..16u16 {
+            let a_bit = (a >> bit) & 1;
+            let b_bit = (b >> bit) & 1;
+            let c_bit = (self.last_c_word >> bit) & 1;
+            let index = (a_bit << 2) | (b_bit << 1) | c_bit;
+            if (self.lf >> index) & 1 != 0 {
+                result |= 1 << bit;
+            }
+        }
+        result
+    }
+
+    /// Count the shift one pixel along.
+    fn shift_x(&mut self) {
+        self.pixel_bit = if self.x_neg {
+            self.pixel_bit.wrapping_sub(1) & 0xF
+        } else {
+            (self.pixel_bit + 1) & 0xF
+        };
+    }
+
+    /// Move the C pointer as a horizontal step from the current shift does:
+    /// to the next word, if the pixel leaves this one.
+    fn move_pointer_x(&mut self) {
+        match (self.x_neg, self.pixel_bit) {
+            (true, 0) => self.cpt = self.cpt.wrapping_sub(2),
+            (false, 15) => self.cpt = self.cpt.wrapping_add(2),
+            _ => {}
+        }
+    }
+
+    /// Move the C pointer one row, adding the modulo or taking it away.
+    fn move_pointer_y(&mut self, add: bool) {
+        let row_mod = i32::from(self.row_mod);
+        self.cpt = self
+            .cpt
+            .wrapping_add_signed(if add { row_mod } else { -row_mod });
+    }
+
+    /// The pointer move every step makes, along the major axis.
+    fn move_pointer_major(&mut self) {
+        if self.major_is_y {
+            self.move_pointer_y(self.y_neg);
+        } else {
+            self.move_pointer_x();
+        }
+    }
+
+    /// The pointer move only a step with SIGN clear makes.
+    fn move_pointer_minor(&mut self) {
+        if self.major_is_y {
+            self.move_pointer_x();
+        } else {
+            self.move_pointer_y(self.y_neg);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1005,7 +1094,9 @@ pub struct AgnusBlitterWordDiagnosticSnapshot {
 /// Side-effect-free view of the implemented line-mode runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgnusBlitterLineDiagnosticSnapshot {
-    /// Next stage: 0=A/internal, 1=B, 2=C, 3=result, 4=reserved, 5=D.
+    /// Next stage: 0=A/internal, 1=B, 2=C, 3=result, 4=reserved, 5=D. A
+    /// step more than two words wide adds 6=free and 7=B for each word
+    /// between the first and the last.
     pub phase: u8,
     /// Optional B DMA enable.
     pub use_b: bool,
@@ -1440,6 +1531,10 @@ pub struct Agnus {
     /// the absent latch also allows older saves to use their raw B register.
     #[serde(with = "crate::snapshot_layout::b_shift_latch")]
     b_shift_latch: Option<(u16, u16)>,
+    /// The last D result, which a one-word line step writes before it makes
+    /// its own.
+    #[serde(with = "crate::snapshot_layout::blitter_d_hold")]
+    blt_d_hold: u16,
 }
 
 /// BLTCON1 bit 6 in line mode: the error term is negative, so the next step
@@ -1566,6 +1661,7 @@ impl Agnus {
             lol_toggle: false,
             vbl_count: 0,
             b_shift_latch: None,
+            blt_d_hold: 0,
         }
     }
 
@@ -1970,20 +2066,41 @@ impl Agnus {
         None
     }
 
+    /// Words of the current line step still to come after the word that the
+    /// last consumed cycle belongs to. The cycle count holds the position, so
+    /// the step needs no counter of its own.
+    fn line_words_left_in_step(&self, line: &BlitterLineRuntime) -> u32 {
+        (self.blitter_ccks_remaining / line.ccks_per_word()) % self.blt_width_words.max(1)
+    }
+
+    /// Stage that follows the one just consumed.
+    fn line_phase_after(&self, line: &BlitterLineRuntime) -> BlitterLinePhase {
+        use BlitterLinePhase as Phase;
+        let width_words = self.blt_width_words;
+        match line.phase {
+            Phase::A if line.use_b => Phase::B,
+            Phase::MiddleA if line.use_b => Phase::MiddleB,
+            // A one-word step fetches B between its A cycle and its D.
+            Phase::B if width_words == 1 => Phase::D,
+            Phase::A | Phase::B | Phase::MiddleA | Phase::MiddleB => Phase::C,
+            Phase::C if width_words > 2 && self.line_words_left_in_step(line) > 1 => Phase::MiddleA,
+            Phase::C => Phase::Result,
+            Phase::Result if line.use_b && width_words == 1 => Phase::B,
+            Phase::Result if line.use_b => Phase::Reserved,
+            Phase::Result | Phase::Reserved => Phase::D,
+            Phase::D => BlitterLineRuntime::first_phase(width_words),
+        }
+    }
+
     /// Service one channel operation after the shared startup phase.
     ///
     /// Startup consumption belongs to [`Agnus::tick_blitter_scheduler_op`],
     /// keeping this low-level mutation operation-only.
     fn consume_blitter_dma_op(&mut self, op: BlitterDmaOp) {
-        if let Some(line) = &mut self.blitter_line_runtime {
-            line.phase = match line.phase {
-                BlitterLinePhase::A if line.use_b => BlitterLinePhase::B,
-                BlitterLinePhase::A | BlitterLinePhase::B => BlitterLinePhase::C,
-                BlitterLinePhase::C => BlitterLinePhase::Result,
-                BlitterLinePhase::Result if line.use_b => BlitterLinePhase::Reserved,
-                BlitterLinePhase::Result | BlitterLinePhase::Reserved => BlitterLinePhase::D,
-                BlitterLinePhase::D => BlitterLinePhase::A,
-            };
+        if let Some(mut line) = self.blitter_line_runtime {
+            self.blitter_ccks_remaining = self.blitter_ccks_remaining.saturating_sub(1);
+            line.phase = self.line_phase_after(&line);
+            self.blitter_line_runtime = Some(line);
             if let Some(word) = &mut self.blitter_word_state {
                 match op {
                     BlitterDmaOp::ReadB => word.need_b = false,
@@ -1993,7 +2110,6 @@ impl Agnus {
                 }
                 word.reads_done = !word.need_b && !word.need_c;
             }
-            self.blitter_ccks_remaining = self.blitter_ccks_remaining.saturating_sub(1);
             return;
         }
         if let Some(area) = &mut self.blitter_area_runtime
@@ -2278,6 +2394,41 @@ impl Agnus {
         self.blitter_line_runtime.is_some() || self.blitter_area_runtime.is_some()
     }
 
+    /// Make the result and the moves of a one-word line step, once its D
+    /// write has taken the word held from the step before.
+    ///
+    /// The only word is both the first and the last, which the two halves of
+    /// a normal step keep apart. Alice's blitter sheet (8374 R1) gives what
+    /// follows, and A500 photographs of vAmigaTS `line12` and `line13` show
+    /// it: C is never read, so its register fills the word; the pointer moves
+    /// up or down a row, never along it; and the A pointer stays still, so
+    /// SIGN keeps the value it was given.
+    fn finish_one_word_line_step(&mut self, line: &mut BlitterLineRuntime) {
+        // The texture counts on the last word, which comes before B is held.
+        line.texture_bit = line.texture_bit.wrapping_sub(1) & 0x0F;
+        line.last_c_word = self.blt_cdat;
+        let a = self.blt_adat & self.blt_afwm & self.blt_alwm;
+        let result = line.result(a >> line.pixel_bit);
+        if result != 0 {
+            self.blitter_dzero = false;
+        }
+        line.pending_result = result;
+        self.blt_d_hold = result;
+
+        let negative = self.bltcon1 & BLTCON1_SIGN != 0;
+        if !line.major_is_y || !negative {
+            line.shift_x();
+        }
+        if !negative {
+            // Both direction bits are live at once, and either means up.
+            line.move_pointer_y(line.y_neg && !line.x_neg);
+        }
+        if line.sing {
+            line.one_dot_drawn = !line.major_is_y && negative;
+        }
+        line.dpt = line.cpt;
+    }
+
     /// Execute one queued blitter DMA timing op against the incremental runtime.
     ///
     /// Returns `true` when the incremental blit completed on this op.
@@ -2292,6 +2443,7 @@ impl Agnus {
         FWrite: FnOnce(u32, u16),
     {
         if let Some(mut line) = self.blitter_line_runtime {
+            let width_words = self.blt_width_words;
             return match op {
                 BlitterDmaOp::ReadB => {
                     line.texture = read_word(line.bpt);
@@ -2309,87 +2461,58 @@ impl Agnus {
                         line.last_c_word = self.blt_cdat;
                     }
                     line.have_c_word = true;
+                    if width_words > 2 {
+                        // Every word but the last reads C and makes a result.
+                        // The first moves the pointer along the major axis,
+                        // so the words after it read C from there, and the
+                        // last writes what they read at the old address.
+                        if self.line_words_left_in_step(&line) == width_words - 1 {
+                            line.move_pointer_major();
+                        }
+                        let a = (self.blt_adat & self.blt_afwm) >> line.pixel_bit;
+                        self.blt_d_hold = line.result(a);
+                        if self.blt_d_hold != 0 {
+                            self.blitter_dzero = false;
+                        }
+                    }
                     self.blitter_line_runtime = Some(line);
                     false
                 }
                 BlitterDmaOp::Internal => {
                     // The scheduler has advanced to the following stage.
-                    if line.phase == BlitterLinePhase::Reserved
+                    if width_words == 1 {
+                        // The result stage of a one-word step only settles
+                        // where D goes: the word it writes is already held.
+                        line.pending_addr = line.dpt;
+                        line.pending_write = line.use_c && (!line.sing || !line.one_dot_drawn);
+                    } else if line.phase == BlitterLinePhase::Reserved
                         || (!line.use_b && line.phase == BlitterLinePhase::D)
                     {
-                        let c_val = line.last_c_word;
                         // Software normally sets up one bit here: $8000 in
                         // BLTADAT under a full BLTAFWM. The last-word mask
                         // plays no part.
-                        let a_val = (self.blt_adat & self.blt_afwm) >> line.pixel_bit;
-                        let b_val = if line.texture & (1 << line.texture_bit) != 0 {
-                            0xFFFF
-                        } else {
-                            0x0000
-                        };
-
-                        let mut result: u16 = 0;
-                        for bit in 0..16u16 {
-                            let a_bit = (a_val >> bit) & 1;
-                            let b_bit = (b_val >> bit) & 1;
-                            let c_bit = (c_val >> bit) & 1;
-                            let index = (a_bit << 2) | (b_bit << 1) | c_bit;
-                            if (line.lf >> index) & 1 != 0 {
-                                result |= 1 << bit;
-                            }
-                        }
+                        let result = line.result((self.blt_adat & self.blt_afwm) >> line.pixel_bit);
                         if result != 0 {
                             self.blitter_dzero = false; // BZERO: a non-zero D word
                         }
                         line.pending_result = result;
+                        self.blt_d_hold = result;
                         line.pending_addr = line.dpt;
                         line.pending_write = line.use_c && (!line.sing || !line.one_dot_drawn);
 
                         line.texture_bit = line.texture_bit.wrapping_sub(1) & 0x0F;
 
-                        let step_x = |line: &mut BlitterLineRuntime| {
-                            if line.x_neg {
-                                line.pixel_bit = line.pixel_bit.wrapping_sub(1) & 0xF;
-                                if line.pixel_bit == 15 {
-                                    line.cpt = line.cpt.wrapping_sub(2);
-                                    line.dpt = line.dpt.wrapping_sub(2);
-                                }
-                            } else {
-                                line.pixel_bit = (line.pixel_bit + 1) & 0xF;
-                                if line.pixel_bit == 0 {
-                                    line.cpt = line.cpt.wrapping_add(2);
-                                    line.dpt = line.dpt.wrapping_add(2);
-                                }
-                            }
-                        };
-                        let step_y = |line: &mut BlitterLineRuntime| {
-                            if line.y_neg {
-                                line.cpt = (line.cpt as i32 + line.row_mod as i32) as u32;
-                                line.dpt = (line.dpt as i32 + line.row_mod as i32) as u32;
-                            } else {
-                                line.cpt = (line.cpt as i32 - line.row_mod as i32) as u32;
-                                line.dpt = (line.dpt as i32 - line.row_mod as i32) as u32;
-                            }
-                        };
-
                         let negative = self.bltcon1 & BLTCON1_SIGN != 0;
-                        let moved_y = if !negative {
-                            if line.major_is_y {
-                                step_y(&mut line);
-                                step_x(&mut line);
-                            } else {
-                                step_x(&mut line);
-                                step_y(&mut line);
-                            }
-                            true
-                        } else {
-                            if line.major_is_y {
-                                step_y(&mut line);
-                            } else {
-                                step_x(&mut line);
-                            }
-                            line.major_is_y
-                        };
+                        // A wider step made its major move in its first word.
+                        if width_words == 2 {
+                            line.move_pointer_major();
+                        }
+                        if !negative {
+                            line.move_pointer_minor();
+                        }
+                        if !line.major_is_y || !negative {
+                            line.shift_x();
+                        }
 
                         // The error term lives in BLTAPT, so it only moves
                         // while channel A is on. SIGN follows it either way.
@@ -2412,7 +2535,7 @@ impl Agnus {
                             // horizontal row. A Y transition during this step
                             // arms the next row; otherwise this row remains
                             // suppressed.
-                            line.one_dot_drawn = !moved_y;
+                            line.one_dot_drawn = !line.major_is_y && negative;
                         }
 
                         line.dpt = line.cpt;
@@ -2423,6 +2546,9 @@ impl Agnus {
                 BlitterDmaOp::WriteD => {
                     if line.pending_write {
                         write_word(line.pending_addr, line.pending_result);
+                    }
+                    if width_words == 1 {
+                        self.finish_one_word_line_step(&mut line);
                     }
                     line.have_c_word = false;
                     line.steps_remaining = line.steps_remaining.saturating_sub(1);
@@ -2441,8 +2567,11 @@ impl Agnus {
                     } else {
                         self.blitter_line_runtime = Some(line);
                         // Reset word state for next line step.
-                        self.blitter_word_state =
-                            Some(BlitterWordState::new_line(line.use_b, line.use_c));
+                        self.blitter_word_state = Some(BlitterWordState::new_line(
+                            line.use_b,
+                            line.use_c,
+                            width_words,
+                        ));
                         false
                     }
                 }
@@ -2461,6 +2590,7 @@ impl Agnus {
             if result != 0 {
                 self.blitter_dzero = false;
             }
+            self.blt_d_hold = result;
             write_word(area.dpt, result);
             area.dpt = area.advance_pointer(
                 area.dpt,
@@ -2481,8 +2611,11 @@ impl Agnus {
         // belong to the admitted phase, not to the next offered request.
         let phase = (area.phase + area.phases_per_word() - 1) % area.phases_per_word();
         let row_end = area.words_remaining_in_row == 1;
-        if phase == 0 && area.pipeline_primed && area.hold_result() != 0 {
-            self.blitter_dzero = false;
+        if phase == 0 && area.pipeline_primed {
+            self.blt_d_hold = area.hold_result();
+            if self.blt_d_hold != 0 {
+                self.blitter_dzero = false;
+            }
         }
         match op {
             BlitterDmaOp::ReadA => {
@@ -2544,7 +2677,8 @@ impl Agnus {
             }
             if area.rows_remaining == 0 && !area.use_d {
                 // No D drain: final BZERO retires with the last main cell.
-                if area.hold_result() != 0 {
+                self.blt_d_hold = area.hold_result();
+                if self.blt_d_hold != 0 {
                     self.blitter_dzero = false;
                 }
                 self.blt_apt = area.apt;
@@ -2567,6 +2701,7 @@ impl Agnus {
             self.blitter_word_state = Some(BlitterWordState::new_line(
                 self.bltcon0 & 0x0400 != 0,
                 self.bltcon0 & 0x0200 != 0,
+                self.blt_width_words,
             ));
             return;
         }
@@ -2586,8 +2721,10 @@ impl Agnus {
         let width_words = self.blt_width_words;
 
         if (self.bltcon1 & 0x0001) != 0 {
-            // Four stages per standard pixel; optional B adds two.
-            return height * if self.bltcon0 & 0x0400 != 0 { 6 } else { 4 };
+            // The sequencer that counts words and rows for a copy counts them
+            // for a line too. Each word is two cycles, or three with B, so a
+            // step of the usual two words takes four or six.
+            return height * width_words * if self.bltcon0 & 0x0400 != 0 { 3 } else { 2 };
         }
 
         let use_b = (self.bltcon0 & 0x0400) != 0;
@@ -2702,12 +2839,17 @@ impl Agnus {
         };
 
         self.blitter_line_runtime = Some(BlitterLineRuntime {
-            phase: BlitterLinePhase::A,
+            phase: BlitterLineRuntime::first_phase(self.blt_width_words),
             use_b: self.bltcon0 & 0x0400 != 0,
             use_c: self.bltcon0 & 0x0200 != 0,
             bpt: self.blt_bpt,
             bmod: self.blt_bmod,
-            pending_result: 0,
+            // A one-word step writes the word held from before the line.
+            pending_result: if self.blt_width_words == 1 {
+                self.blt_d_hold
+            } else {
+                0
+            },
             pending_addr: self.blt_dpt,
             pending_write: false,
             steps_remaining: length,
@@ -4798,6 +4940,18 @@ impl Agnus {
         self.b_shift_latch = latch;
     }
 
+    /// The last D result, for a versioned board save. A line with a one-word
+    /// `BLTSIZE` width writes it first.
+    #[must_use]
+    pub const fn blitter_d_hold(&self) -> u16 {
+        self.blt_d_hold
+    }
+
+    /// Restore the last D result from a versioned board save.
+    pub fn restore_blitter_d_hold(&mut self, word: u16) {
+        self.blt_d_hold = word;
+    }
+
     fn write_bltbdat(&mut self, val: u16) {
         let previous = self.b_shift_latch.map_or(0, |(_, previous)| previous);
         let held = blitter_shift_word(val, previous, self.bltcon1 >> 12, self.bltcon1 & 2 != 0);
@@ -4903,9 +5057,12 @@ impl Agnus {
     /// does not perform a D transfer.
     fn blitter_operation_uses_bus(&self, op: BlitterDmaOp) -> bool {
         match op {
-            BlitterDmaOp::Internal => self
-                .blitter_line_runtime
-                .is_some_and(|line| line.phase == BlitterLinePhase::Reserved),
+            BlitterDmaOp::Internal => self.blitter_line_runtime.is_some_and(|line| {
+                matches!(
+                    line.phase,
+                    BlitterLinePhase::Reserved | BlitterLinePhase::MiddleB
+                )
+            }),
             BlitterDmaOp::WriteD => self.blitter_line_runtime.map_or_else(
                 || {
                     self.blitter_area_runtime

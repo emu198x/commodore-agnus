@@ -72,6 +72,26 @@ pub(crate) mod sprite_enable_history {
     }
 }
 
+pub(crate) mod blitter_d_hold {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(crate) fn serialize<S: Serializer>(word: &u16, serializer: S) -> Result<S::Ok, S::Error> {
+        if super::BEFORE_B_SHIFT_LATCH.with(std::cell::Cell::get) {
+            serializer.serialize_unit()
+        } else {
+            serializer.serialize_u16(*word)
+        }
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
+        if super::BEFORE_B_SHIFT_LATCH.with(std::cell::Cell::get) {
+            Ok(0)
+        } else {
+            u16::deserialize(deserializer)
+        }
+    }
+}
+
 pub(crate) mod display_gate_delay {
     use crate::ddf::GateDelay;
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
