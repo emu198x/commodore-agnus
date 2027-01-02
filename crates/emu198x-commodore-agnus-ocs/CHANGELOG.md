@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.7](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.2.6...emu198x-commodore-agnus-ocs-v0.2.7) - 2027-01-02
+
+### Fixed
+
+- give every word of a blitter line's width its time and its effect
+
 ## [0.2.6](https://github.com/emu198x/commodore-agnus/compare/emu198x-commodore-agnus-ocs-v0.2.5...emu198x-commodore-agnus-ocs-v0.2.6) - 2026-12-31
 
 ### Fixed
