@@ -76,6 +76,7 @@ source, the row says so.
 | Area blitter DMA schedules (OCS) | vAmiga's compiled schedule table, 32 channel and fill programs |
 | DDF register writes (OCS) | FS-UAE reference output; 1,128 cases, which the corpus describes as software-reference evidence, not silicon traces |
 | When a bitplane run starts and stops (ECS and AGA) | The gates on Commodore's "Alice Logic, copper/bitplane logic" sheet (8374 R1, 1991). The clocks the sheet leaves open come from A500 photographs of vAmigaTS |
+| Blitter lines with a width other than two words | The word sequencer on Commodore's "Alice Logic" blitter sheet (8374 R1, 1991), and A500 photographs of vAmigaTS `line12` and `line13` |
 | Kickstart 1.3 trackdisk blit (OCS) | A byte-for-byte copy of the source; no hardware source named |
 | Blitter start-up, line-mode bus, diagnostics, Alice's BPLCON0 stage | No source is named in the test files |
 | ECS BEAMCON0 bit layout | The *Hardware Reference Manual* and WinUAE, as the source comment states |
@@ -101,10 +102,6 @@ Dirk Hoffmann's, of real hardware running the vAmigaTS programs.
 - **Blitter line mode.** The crate never reads SIGN, ignores BLTADAT and the
   A masks, and does not write ASH back to BLTCON0.
   ([emu198x#2483](https://github.com/emu198x/emu198x/issues/2483))
-- **A line blit's length ignores its width.** On hardware a line with a
-  `BLTSIZE` width of one word finishes sooner than the usual two, and wider
-  ones finish later.
-  ([emu198x#2791](https://github.com/emu198x/emu198x/issues/2791))
 
 ## Uncertainties
 
@@ -118,6 +115,12 @@ These are places where I don't know that the crates are right.
   Exact propagation of mid-blit register writes is bounded by an existing
   decision.
   ([corpus README](https://github.com/emu198x/commodore-agnus/blob/main/test-data/commodore/amiga/area-dma/README.md))
+- **Lines with an unusual width.** Alice's schematic gives the rules, and
+  photos of an A500 with an ECS Agnus agree on the length, the pixels and the
+  path. Three details rest on the schematic alone: which texture bit a
+  one-word line uses, the mask on the A data in the middle words of a wide
+  line, and a one-word line that starts with SIGN set. I have no photo of an
+  original Agnus or an A1200 drawing these lines.
 - **The CIA time-of-day tick positions.** The crate folds a measured delay
   into one visible event, at horizontal position 84 for CIA-A and `$66` for
   CIA-B. The source calls both approximations until the sync waveform and the
